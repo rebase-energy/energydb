@@ -40,6 +40,15 @@ from energydb.serialization import serialize_edge, serialize_node
 from energydb.series import SERIES_INSERT_COLUMNS, prepare_series_row, validate_name
 from energydb.units import compute_unit_factor
 
+# The effective namespace of the current connection, as raw SQL. Namespaced
+# client views bind the GUC at checkout; root clients land in 'default' —
+# mirrors models.NAMESPACE_DEFAULT so reads scope the same way writes stamp.
+_NS_SQL = "COALESCE(NULLIF(current_setting('energydb.namespace', true), ''), 'default')"
+
+# The edge_type of aggregate membership edges — the EDM class name, like every
+# node_type, so raw rows reconstruct through the same registry.
+MEMBERSHIP_EDGE_TYPE = edm.Membership.__name__
+
 
 @contextlib.asynccontextmanager
 async def map_edge_conflict():
@@ -108,6 +117,38 @@ async def create_node_raw(
         f"INSERT INTO {P}node (uuid, node_type, name, parent_uuid, path, data) VALUES (%s, %s, %s, %s, %s, %s)",
         (uuid_val, node_type, name, parent_uuid, path, Jsonb(data or {})),
     )
+    return uuid_val
+
+
+async def create_edge_raw(
+    conn,
+    *,
+    edge_type: str,
+    from_node_uuid: UUID,
+    to_node_uuid: UUID,
+    name: str | None = None,
+    data: dict | None = None,
+    uuid: UUID | None = None,
+) -> UUID:
+    """Insert one edge from a type slug + ``data`` dict, with no EDM object.
+
+    Generic, EDM-free counterpart to :func:`create_edge`, mirroring
+    :func:`create_node_raw`: ``edge_type`` is stored verbatim and the caller's
+    ``data`` becomes the JSONB blob. Create-only (no uuid upsert): a collision
+    on the multigraph key ``(edge_type, from, to, name)`` raises
+    :class:`AlreadyExistsError`. Endpoints must already exist in the caller's
+    namespace — a missing (or foreign, under RLS) endpoint surfaces as the FK
+    violation. Caller controls the transaction (no commit).
+    """
+    uuid_val: UUID = uuid if uuid is not None else uuid7()
+    if name is not None:
+        validate_name(name, kind="edge")
+    async with map_edge_conflict():
+        await conn.execute(
+            f"INSERT INTO {P}edge (uuid, edge_type, name, from_node_uuid, to_node_uuid, data) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            (uuid_val, edge_type, name, from_node_uuid, to_node_uuid, Jsonb(data or {})),
+        )
     return uuid_val
 
 
@@ -234,10 +275,26 @@ async def register_tree_under(
     """
     _validate_no_inline_data(edm_obj)
 
-    target_nodes, target_edges, node_objs, edge_objs, root_uuid = _collect_target_state(edm_obj, parent_uuid)
+    target_nodes, target_edges, node_objs, edge_objs, root_uuid, external_member_uuids = _collect_target_state(
+        edm_obj, parent_uuid
+    )
     existing_node_uuids, existing_edge_uuids = await _existing_uuids(
         conn, list(target_nodes.keys()), list(target_edges.keys())
     )
+
+    # Reference members must already exist in this namespace. The composite
+    # endpoint FKs would also catch this, but late and with an opaque error.
+    if external_member_uuids:
+        rows = await (
+            await conn.execute(
+                f"SELECT uuid FROM {P}node WHERE uuid = ANY(%s) AND namespace = {_NS_SQL}",
+                (external_member_uuids,),
+            )
+        ).fetchall()
+        missing = set(external_member_uuids) - {r[0] for r in rows}
+        if missing:
+            listing = ", ".join(str(u) for u in sorted(missing, key=str))
+            raise NodeNotFoundError(f"Membership Reference(s) to non-existent node(s): {listing}")
 
     if existing_node_uuids or existing_edge_uuids:
         parts = []
@@ -364,23 +421,43 @@ def _collect_target_state(
     dict[UUID, Any],
     dict[UUID, Any],
     UUID,
+    list[UUID],
 ]:
     """Walk the EDM tree once; collect node/edge snapshots and EDM-object refs.
 
-    Returns ``(node_snaps, edge_snaps, node_objs, edge_objs, root_uuid)``.
-    ``node_objs`` is in DFS order so iterating it satisfies parent-before-
-    child for FK resolution. ``edge_objs`` is filled in a second linear
-    pass over the queued edges, after every node has been seen: that is the
-    only way to validate that edge endpoints aren't cross-tree.
+    Returns ``(node_snaps, edge_snaps, node_objs, edge_objs, root_uuid,
+    external_member_uuids)``. ``node_objs`` is in DFS order so iterating it
+    satisfies parent-before-child for FK resolution. ``edge_objs`` is filled
+    in a second linear pass over the queued edges, after every node has been
+    seen: that is the only way to validate that edge endpoints aren't
+    cross-tree.
+
+    **Aggregates** (``MEMBERS_ARE_EDGES`` containers: Portfolio, MultiSite,
+    EnergyCommunity, VirtualPowerPlant) get association semantics: their
+    ``members`` become :class:`Membership` edge snapshots instead of child
+    nodes. A ``Reference`` member links an already-existing node (collected
+    into ``external_member_uuids`` for the caller's existence pre-check); an
+    inline ``Element`` member is created as a **sibling of the payload root**
+    (grafted under the same ``parent_uuid``, i.e. a top-level root when the
+    payload is) and then linked. Deleting the aggregate later severs edges
+    only — members outlive it.
     """
     node_snaps: dict[UUID, NodeSnapshot] = {}
     node_objs: dict[UUID, Any] = {}
     edge_queue: list[Any] = []
+    membership_pairs: list[tuple[UUID, UUID]] = []  # (aggregate, member)
+    external_refs: set[UUID] = set()
 
     def _visit(obj, parent_ref: UUID | None) -> None:
         if isinstance(obj, edm.Edge):
             edge_queue.append(obj)
             return
+        if isinstance(obj, Reference):
+            raise ValidationError(
+                "A Reference can only appear as a member of an aggregate "
+                "(Portfolio, MultiSite, EnergyCommunity, VirtualPowerPlant); "
+                "containment children must be full Elements."
+            )
         if obj.id in node_snaps:
             raise AlreadyExistsError(
                 f"Duplicate UUID {obj.id} on two distinct nodes in the tree. Each Element must have a unique id."
@@ -394,10 +471,35 @@ def _collect_target_state(
             data=row["data"].obj,
         )
         node_objs[obj.id] = obj
-        for child in obj.children():
-            _visit(child, obj.id)
+        if getattr(type(obj), "MEMBERS_ARE_EDGES", False):
+            seen_members: set[UUID] = set()
+            for m in obj.members:
+                if isinstance(m, edm.Edge):
+                    raise ValidationError("An Edge cannot be a member of an aggregate.")
+                mid = m.id
+                if mid in seen_members:
+                    continue  # listing a member twice is a no-op, not two edges
+                seen_members.add(mid)
+                if isinstance(m, Reference):
+                    external_refs.add(mid)
+                else:
+                    # Inline member → sibling of the payload root, never nested
+                    # under the aggregate (association, not containment).
+                    _visit(m, parent_uuid)
+                membership_pairs.append((obj.id, mid))
+        else:
+            for child in obj.children():
+                _visit(child, obj.id)
 
     _visit(edm_obj, parent_uuid)
+
+    # A Reference may point at another element of this same payload — that is
+    # an internal link, not an external lookup.
+    external_member_uuids = [u for u in external_refs if u not in node_snaps]
+
+    # Membership must stay acyclic. Only payload-internal cycles are possible
+    # here: pre-existing DB edges cannot point at nodes that don't exist yet.
+    _reject_membership_cycles(membership_pairs)
 
     edge_snaps: dict[UUID, EdgeSnapshot] = {}
     edge_objs: dict[UUID, Any] = {}
@@ -421,7 +523,49 @@ def _collect_target_state(
         )
         edge_objs[child.id] = child
 
-    return node_snaps, edge_snaps, node_objs, edge_objs, edm_obj.id
+    # Membership edges are synthesized (uuid7-minted) rather than authored, so
+    # they skip the cross-tree endpoint validation above: the "to" side may
+    # legitimately be an external, already-persisted node.
+    for agg_uuid, member_uuid in membership_pairs:
+        eid = uuid7()
+        edge_snaps[eid] = EdgeSnapshot(
+            uuid=eid,
+            edge_type=edm.Membership.__name__,
+            name=None,
+            from_node_uuid=agg_uuid,
+            to_node_uuid=member_uuid,
+            data={},
+        )
+
+    return node_snaps, edge_snaps, node_objs, edge_objs, edm_obj.id, external_member_uuids
+
+
+def _reject_membership_cycles(pairs: list[tuple[UUID, UUID]]) -> None:
+    """Raise :class:`ValidationError` if the membership pairs contain a cycle."""
+    adj: dict[UUID, list[UUID]] = {}
+    for a, b in pairs:
+        adj.setdefault(a, []).append(b)
+    done: set[UUID] = set()
+    for start in adj:
+        if start in done:
+            continue
+        stack: list[tuple[UUID, int]] = [(start, 0)]
+        on_path: set[UUID] = {start}
+        while stack:
+            node, i = stack[-1]
+            targets = adj.get(node, ())
+            if i < len(targets):
+                stack[-1] = (node, i + 1)
+                nxt = targets[i]
+                if nxt in on_path:
+                    raise ValidationError(f"Membership cycle in payload involving {nxt}.")
+                if nxt not in done and nxt in adj:
+                    stack.append((nxt, 0))
+                    on_path.add(nxt)
+            else:
+                stack.pop()
+                on_path.discard(node)
+                done.add(node)
 
 
 async def _existing_uuids(conn, node_uuids: list[UUID], edge_uuids: list[UUID]) -> tuple[list[UUID], list[UUID]]:
@@ -497,6 +641,11 @@ def _validate_no_inline_data(edm_obj) -> None:
                     f"structure-only: write data separately with client.write(df)."
                 )
         for child in obj.children():
+            # A Reference in containment members is invalid, but that is
+            # _collect_target_state's error to raise with full context — and
+            # references to existing nodes carry no inline data to check.
+            if isinstance(child, Reference):
+                continue
             _check(child)
 
     _check(edm_obj)

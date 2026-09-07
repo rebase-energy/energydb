@@ -26,6 +26,7 @@ from uuid import UUID
 
 import pandas as pd
 import polars as pl
+from energydatamodel.reference import Reference
 from psycopg.types.json import Jsonb
 from timedatamodel import TimeSeries, TimeSeriesType
 from timedb import PgEngineMeta, UnchangedScope, profiling
@@ -36,9 +37,23 @@ from energydb._ch_meta_engine import CH_ENGINE_TABLE
 from energydb._frames import Backend, Output, to_backend, to_polars
 from energydb._io import WriteResult, annotate_undefined_table, execute_read
 from energydb._join import EdgeSeriesKey, SeriesKey
-from energydb._persist import _fetch_edges_by_uuids, _fetch_nodes_by_uuids, map_edge_conflict, register_tree_under
-from energydb.diff import EdgeChange, NodeChange, TreeDiff
-from energydb.errors import EdgeNotFoundError, NodeNotFoundError, NotFoundError, ValidationError
+from energydb._persist import (
+    _NS_SQL,
+    MEMBERSHIP_EDGE_TYPE,
+    _fetch_edges_by_uuids,
+    _fetch_nodes_by_uuids,
+    create_edge_raw,
+    map_edge_conflict,
+    register_tree_under,
+)
+from energydb.diff import EdgeChange, EdgeSnapshot, NodeChange, TreeDiff
+from energydb.errors import (
+    EdgeNotFoundError,
+    MembershipCycleError,
+    NodeNotFoundError,
+    NotFoundError,
+    ValidationError,
+)
 from energydb.models import SQL_SCHEMA_PREFIX as P
 from energydb.paths import (
     Path,
@@ -299,9 +314,7 @@ class _BaseScope:
         """``(max per-series resolved point count, has_versions)`` for the
         window — one cheap ClickHouse aggregate, for downsampling decisions."""
         ids = meta["series_id"].unique().to_list()
-        return await asyncio.to_thread(
-            timedb_read.resolved_stats, self._td._ch, ids, start_valid, end_valid
-        )
+        return await asyncio.to_thread(timedb_read.resolved_stats, self._td._ch, ids, start_valid, end_valid)
 
     async def knowledge_times_from_meta(
         self,
@@ -925,9 +938,21 @@ class NodeScope(_BaseScope):
                     [*frm_params, *where_params],
                 )
             ).fetchone()
-        if row is None:
-            raise self._missing_error()
-        return reconstruct_node({"uuid": row[0], "node_type": row[1], "name": row[2], "data": row[3]})
+            if row is None:
+                raise self._missing_error()
+            obj = reconstruct_node({"uuid": row[0], "node_type": row[1], "name": row[2], "data": row[3]})
+            # Aggregates round-trip their membership: members come back as
+            # References (resolve on demand; get_tree deep-loads if needed).
+            if getattr(type(obj), "MEMBERS_ARE_EDGES", False):
+                member_rows = await (
+                    await conn.execute(
+                        f"SELECT to_node_uuid FROM {P}edge WHERE from_node_uuid = %s AND edge_type = %s "
+                        "ORDER BY created_at, uuid::text",
+                        (row[0], MEMBERSHIP_EDGE_TYPE),
+                    )
+                ).fetchall()
+                obj.members = [Reference(r[0]) for r in member_rows]
+        return obj
 
     async def get_raw(self) -> dict | None:
         """Fetch this node as a raw dict, without EDM reconstruction.
@@ -985,6 +1010,141 @@ class NodeScope(_BaseScope):
             for r in rows
             if r[0] is not None  # the LEFT-JOIN row of a childless root
         ]
+
+    async def members(self) -> list[dict]:
+        """Member node rows linked from this aggregate via Membership edges.
+
+        Association counterpart of :meth:`children`: rows come back in link
+        order (edge ``created_at``), shaped like :meth:`children` rows. Empty
+        for a node with no memberships; a path-addressed miss raises.
+        """
+        frm, frm_params, where, where_params = self._node_match()
+        async with self._use_read_conn() as conn:
+            rows = await (
+                await conn.execute(
+                    f"SELECT m.uuid, m.node_type, m.name, m.data, m.parent_uuid "
+                    f"FROM {frm} "
+                    f"LEFT JOIN {P}edge e ON e.from_node_uuid = n.uuid AND e.edge_type = %s "
+                    f"LEFT JOIN {P}node m ON m.uuid = e.to_node_uuid "
+                    f"WHERE {where} ORDER BY e.created_at, e.uuid::text",
+                    [*frm_params, MEMBERSHIP_EDGE_TYPE, *where_params],
+                )
+            ).fetchall()
+        if not rows and self._path:
+            raise self._missing_error()
+        return [
+            {"uuid": r[0], "node_type": r[1], "name": r[2], "data": r[3], "parent_uuid": r[4]}
+            for r in rows
+            if r[0] is not None  # the LEFT-JOIN row of a memberless node
+        ]
+
+    @staticmethod
+    def _member_uuid(member) -> UUID:
+        """Accept a UUID, an Element, or a Reference; return the target uuid."""
+        if isinstance(member, UUID):
+            return member
+        target = getattr(member, "id", None)
+        if isinstance(target, UUID):
+            return target
+        raise ValidationError(f"member must be a UUID, Element, or Reference, got {type(member).__name__}")
+
+    async def add_member(self, member) -> UUID:
+        """Link ``member`` into this aggregate with a :class:`Membership` edge.
+
+        ``member`` is a UUID, an already-persisted Element, or a Reference.
+        Create-only: linking an existing member raises
+        :class:`~energydb.errors.AlreadyExistsError`. Membership must stay
+        acyclic — self-membership or a loop through other aggregates raises
+        :class:`~energydb.errors.MembershipCycleError`. Returns the edge uuid.
+        """
+        member_uuid = self._member_uuid(member)
+        async with self._use_conn() as conn:
+            uuid_ = await self._resolve_uuid(conn)
+            if member_uuid == uuid_:
+                raise MembershipCycleError("A node cannot be a member of itself.")
+            exists = await (
+                await conn.execute(
+                    f"SELECT 1 FROM {P}node WHERE uuid = %s AND namespace = {_NS_SQL}",
+                    (member_uuid,),
+                )
+            ).fetchone()
+            if exists is None:
+                raise NodeNotFoundError(f"Member node {member_uuid} does not exist", uuid=member_uuid)
+            # Cycle guard: is this node reachable FROM the member via
+            # membership edges? One query per depth level.
+            frontier: list[UUID] = [member_uuid]
+            seen: set[UUID] = {member_uuid}
+            while frontier:
+                rows = await (
+                    await conn.execute(
+                        f"SELECT to_node_uuid FROM {P}edge WHERE from_node_uuid = ANY(%s) AND edge_type = %s",
+                        (frontier, MEMBERSHIP_EDGE_TYPE),
+                    )
+                ).fetchall()
+                frontier = []
+                for (target,) in rows:
+                    if target == uuid_:
+                        raise MembershipCycleError(
+                            f"Linking {member_uuid} into {uuid_} would create a membership cycle."
+                        )
+                    if target not in seen:
+                        seen.add(target)
+                        frontier.append(target)
+            edge_uuid = await create_edge_raw(
+                conn,
+                edge_type=MEMBERSHIP_EDGE_TYPE,
+                from_node_uuid=uuid_,
+                to_node_uuid=member_uuid,
+            )
+            if self._txn is not None:
+                self._txn._record_edge(
+                    None,
+                    EdgeSnapshot(
+                        uuid=edge_uuid,
+                        edge_type=MEMBERSHIP_EDGE_TYPE,
+                        name=None,
+                        from_node_uuid=uuid_,
+                        to_node_uuid=member_uuid,
+                        data={},
+                    ),
+                )
+            else:
+                await conn.commit()
+        return edge_uuid
+
+    async def remove_member(self, member) -> None:
+        """Sever ``member``'s Membership edge from this aggregate.
+
+        The member node itself is untouched. Raises
+        :class:`~energydb.errors.EdgeNotFoundError` if it is not a member.
+        """
+        member_uuid = self._member_uuid(member)
+        async with self._use_conn() as conn:
+            uuid_ = await self._resolve_uuid(conn)
+            row = await (
+                await conn.execute(
+                    f"SELECT uuid, name, data FROM {P}edge "
+                    "WHERE from_node_uuid = %s AND to_node_uuid = %s AND edge_type = %s",
+                    (uuid_, member_uuid, MEMBERSHIP_EDGE_TYPE),
+                )
+            ).fetchone()
+            if row is None:
+                raise EdgeNotFoundError(f"{member_uuid} is not a member of {uuid_}")
+            await conn.execute(f"DELETE FROM {P}edge WHERE uuid = %s", (row[0],))
+            if self._txn is not None:
+                self._txn._record_edge(
+                    EdgeSnapshot(
+                        uuid=row[0],
+                        edge_type=MEMBERSHIP_EDGE_TYPE,
+                        name=row[1],
+                        from_node_uuid=uuid_,
+                        to_node_uuid=member_uuid,
+                        data=row[2],
+                    ),
+                    None,
+                )
+            else:
+                await conn.commit()
 
     async def descendants(self, *, type: str | None = None) -> list[dict]:
         """Every node in the subtree rooted at this node, excluding the node
@@ -1093,16 +1253,30 @@ class NodeScope(_BaseScope):
 
         return await self._apply_mutation(_do, dry_run=dry_run)
 
-    async def delete(self, *, dry_run: bool = False) -> TreeDiff | None:
+    async def delete(self, *, members: bool = False, dry_run: bool = False) -> TreeDiff | None:
         """Delete this node.
 
         Descendants, attached edges, and series declarations go with it via
         ``ON DELETE CASCADE``; the time-series values already written to
         ClickHouse are **not** removed. With ``dry_run=True`` nothing is
         written and a :class:`~energydb.TreeDiff` is returned.
+
+        Membership is association, so an aggregate's members survive its
+        deletion by default (only the Membership edges cascade).
+        ``members=True`` opts into deleting the DIRECT members' nodes too —
+        each with its own containment subtree, wherever else they were
+        linked. Non-recursive: a member that is itself an aggregate is
+        deleted, but *its* members survive. Deliberately explicit, never
+        implied. The returned diff covers this node only.
         """
 
         async def _do(conn, node_uuid: UUID) -> None:
+            if members:
+                await conn.execute(
+                    f"DELETE FROM {P}node WHERE uuid IN ("
+                    f"SELECT to_node_uuid FROM {P}edge WHERE from_node_uuid = %s AND edge_type = %s)",
+                    (node_uuid, MEMBERSHIP_EDGE_TYPE),
+                )
             await conn.execute(f"DELETE FROM {P}node WHERE uuid = %s", (node_uuid,))
 
         return await self._apply_mutation(_do, dry_run=dry_run, fetch_after=False)

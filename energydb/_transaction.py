@@ -16,8 +16,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from energydb._persist import register_tree_under
-from energydb.diff import EdgeChange, NodeChange, TreeDiff
+from energydb._persist import create_edge_raw, register_tree_under
+from energydb.diff import EdgeChange, EdgeSnapshot, NodeChange, TreeDiff
 from energydb.paths import resolve_node_uuid
 
 if TYPE_CHECKING:
@@ -132,6 +132,46 @@ class Transaction:
         self._node_changes.extend(diff.node_changes)
         self._edge_changes.extend(diff.edge_changes)
         return root_uuid
+
+    async def create_edge_raw(
+        self,
+        *,
+        edge_type: str,
+        from_node_uuid: UUID,
+        to_node_uuid: UUID,
+        name: str | None = None,
+        data: dict | None = None,
+        uuid: UUID | None = None,
+    ) -> UUID:
+        """Create one raw edge inside this transaction.
+
+        Mirrors :meth:`Client.create_edge_raw <energydb.AsyncClient.create_edge_raw>`
+        (EDM-free, create-only) but reuses the transaction's connection and
+        extends the change log so the insert shows up in :meth:`preview`.
+        """
+        new_uuid = await create_edge_raw(
+            self._conn,
+            edge_type=edge_type,
+            from_node_uuid=from_node_uuid,
+            to_node_uuid=to_node_uuid,
+            name=name,
+            data=data,
+            uuid=uuid,
+        )
+        self._edge_changes.append(
+            EdgeChange(
+                old=None,
+                new=EdgeSnapshot(
+                    uuid=new_uuid,
+                    edge_type=edge_type,
+                    name=name,
+                    from_node_uuid=from_node_uuid,
+                    to_node_uuid=to_node_uuid,
+                    data=data or {},
+                ),
+            )
+        )
+        return new_uuid
 
     def _record_node(self, old, new) -> None:
         self._node_changes.append(NodeChange(old=old, new=new))

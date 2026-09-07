@@ -125,6 +125,14 @@ class ValidationError(EnergyDBError, ValueError):
     """
 
 
+class MembershipCycleError(ValidationError):
+    """A membership link would make the Membership edge graph cyclic.
+
+    Raised by :meth:`NodeScope.add_member` (self-membership included) and by
+    ``register_tree`` when a payload's own membership edges form a loop.
+    """
+
+
 class ManifestError(ValidationError):
     """Structurally invalid manifest.
 

@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 load_dotenv(".env")
 
 from energydatamodel import (  # noqa: E402
+    Aggregate,
     # Areas
     Area,
     # Semantic bases
@@ -22,6 +23,7 @@ from energydatamodel import (  # noqa: E402
     GridNode,
     # Quantities
     Kind,
+    Membership,
     MultiSite,
     Node,
     NodeAsset,
@@ -80,6 +82,7 @@ from energydb.errors import (  # noqa: E402
     EdgeNotFoundError,
     EnergyDBError,
     ManifestError,
+    MembershipCycleError,
     NodeNotFoundError,
     NotFoundError,
     SeriesNotFoundError,
@@ -112,6 +115,7 @@ __all__ = [
     # Errors
     "EnergyDBError",
     "NotFoundError",
+    "MembershipCycleError",
     "NodeNotFoundError",
     "EdgeNotFoundError",
     "SeriesNotFoundError",
@@ -133,6 +137,7 @@ __all__ = [
     "NodeAsset",
     "GridNode",
     "Sensor",
+    "Aggregate",
     "Collection",
     "Area",
     # Areas
@@ -142,6 +147,7 @@ __all__ = [
     "SynchronousArea",
     "WeatherCell",
     # Containers
+    "Membership",
     "Portfolio",
     "Site",
     "MultiSite",

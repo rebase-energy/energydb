@@ -63,7 +63,13 @@ from energydb._io import (
     write_manifest,
 )
 from energydb._join import EdgeSeriesKey, SeriesKey
-from energydb._persist import create_edge, create_node_raw, register_tree_under
+from energydb._persist import (
+    MEMBERSHIP_EDGE_TYPE,
+    create_edge,
+    create_edge_raw,
+    create_node_raw,
+    register_tree_under,
+)
 from energydb.diff import TreeDiff
 from energydb.errors import ConfigurationError, NodeNotFoundError, ValidationError
 from energydb.models import CREATE_SERIES_META_VIEW, SCHEMA, Base
@@ -513,6 +519,17 @@ class AsyncClient:
         since the create-only pre-check rejects the whole payload; use
         :meth:`NodeScope.register_series` / :meth:`EdgeScope.register_series`.
 
+        **Aggregates** (``Portfolio``, ``MultiSite``, ``EnergyCommunity``,
+        ``VirtualPowerPlant``) use association semantics: their ``members``
+        become ``Membership`` edges instead of children. A ``Reference``
+        member links an existing node (missing ones raise
+        :class:`~energydb.errors.NodeNotFoundError`); an inline ``Element``
+        member is created as a sibling of the payload root and linked — so
+        one call may write a small forest, all in the same transaction.
+        Membership must be acyclic. Deleting an aggregate later severs only
+        the edges (see ``NodeScope.delete(members=True)`` for the explicit
+        cascade).
+
         Returns the ``uuid`` of the tree's root, except when
         ``dry_run=True`` (which returns the :class:`TreeDiff`).
         """
@@ -664,6 +681,41 @@ class AsyncClient:
             await conn.commit()
         return new_uuid
 
+    async def create_edge_raw(
+        self,
+        *,
+        edge_type: str,
+        from_node_uuid: UUID,
+        to_node_uuid: UUID,
+        name: str | None = None,
+        data: dict | None = None,
+        uuid: UUID | None = None,
+    ) -> UUID:
+        """Create a single edge from a type slug + JSONB ``data``, with no EDM class.
+
+        Generic counterpart to :meth:`create_edge`, mirroring
+        :meth:`create_node`: ``edge_type`` is stored verbatim and ``data``
+        becomes the JSONB blob, bypassing EnergyDataModel (de)serialization.
+        Create-only, unlike :meth:`create_edge`'s uuid-keyed upsert: a
+        collision on the multigraph key ``(edge_type, from, to, name)``
+        raises :class:`~energydb.errors.AlreadyExistsError`. Both endpoints
+        must already exist as nodes reachable in this view's namespace.
+        Read these edges back with :meth:`list_edges_raw` or
+        ``EdgeScope.get_raw()``, not the EDM readers.
+        """
+        async with self._conn() as conn:
+            new_uuid = await create_edge_raw(
+                conn,
+                edge_type=edge_type,
+                from_node_uuid=from_node_uuid,
+                to_node_uuid=to_node_uuid,
+                name=name,
+                data=data,
+                uuid=uuid,
+            )
+            await conn.commit()
+        return new_uuid
+
     async def get_node_raw(self, node_uuid: UUID) -> dict | None:
         """Fetch one node as a raw dict, without EDM reconstruction.
 
@@ -730,13 +782,16 @@ class AsyncClient:
         *,
         node_type: str | list[str] | None = None,
         parents: list[UUID] | None = None,
+        uuids: list[UUID] | None = None,
         after: tuple[str, UUID] | None = None,
         limit: int | None = None,
     ) -> list[dict]:
         """List raw node rows with SQL-side filtering and keyset pagination.
 
         Filters compose with AND: ``node_type`` (one string or a list),
-        ``parents`` (direct children of any of the given nodes). On a
+        ``parents`` (direct children of any of the given nodes), ``uuids``
+        (a batched :meth:`get_node_raw` — missing/foreign ids are simply
+        absent from the result). On a
         namespaced view the rows are additionally constrained to the view's
         namespace explicitly, independent of whether RLS policies are
         installed. ``after`` is a ``(name, uuid)`` keyset cursor matching
@@ -754,6 +809,9 @@ class AsyncClient:
         if parents is not None:
             conditions.append("parent_uuid = ANY(%s)")
             params.append(list(parents))
+        if uuids is not None:
+            conditions.append("uuid = ANY(%s)")
+            params.append(list(uuids))
         if after is not None:
             conditions.append("(name, uuid::text) > (%s, %s)")
             params.extend([after[0], str(after[1])])
@@ -780,6 +838,99 @@ class AsyncClient:
             }
             for r in rows
         ]
+
+    async def list_edges_raw(
+        self,
+        *,
+        edge_type: str | list[str] | None = None,
+        from_nodes: list[UUID] | None = None,
+        to_nodes: list[UUID] | None = None,
+    ) -> list[dict]:
+        """List raw edge rows with SQL-side filtering — the edge counterpart
+        of :meth:`list_nodes_raw`.
+
+        Filters compose with AND: ``edge_type`` (one string or a list),
+        ``from_nodes`` / ``to_nodes`` (edges leaving / arriving at any of the
+        given nodes). On a namespaced view the rows are additionally
+        constrained to the view's namespace explicitly, independent of
+        whether RLS policies are installed. Rows are
+        ``{uuid, edge_type, name, from_node_uuid, to_node_uuid, data,
+        created_at, updated_at}``, ordered by ``(created_at, uuid)`` so
+        insertion order is stable.
+        """
+        conditions: list[str] = []
+        params: list[Any] = []
+        if self._namespace is not None:
+            conditions.append("namespace = %s")
+            params.append(self._namespace)
+        if edge_type is not None:
+            conditions.append("edge_type = ANY(%s)")
+            params.append([edge_type] if isinstance(edge_type, str) else list(edge_type))
+        if from_nodes is not None:
+            conditions.append("from_node_uuid = ANY(%s)")
+            params.append(list(from_nodes))
+        if to_nodes is not None:
+            conditions.append("to_node_uuid = ANY(%s)")
+            params.append(list(to_nodes))
+        where = " AND ".join(conditions) if conditions else "TRUE"
+        sql = (
+            "SELECT uuid, edge_type, name, from_node_uuid, to_node_uuid, data, created_at, updated_at "
+            f"FROM {P}edge WHERE {where} ORDER BY created_at, uuid::text"
+        )
+        async with self._read_conn() as conn:
+            rows = await (await conn.execute(sql, params)).fetchall()  # ty: ignore[invalid-argument-type]
+        return [
+            {
+                "uuid": r[0],
+                "edge_type": r[1],
+                "name": r[2],
+                "from_node_uuid": r[3],
+                "to_node_uuid": r[4],
+                "data": r[5],
+                "created_at": r[6],
+                "updated_at": r[7],
+            }
+            for r in rows
+        ]
+
+    async def members_raw(self, node_uuids: list[UUID]) -> dict[UUID, list[dict]]:
+        """Resolve Membership edges for a batch of aggregates in one query.
+
+        Returns ``{aggregate_uuid: [member node rows]}`` (every requested
+        uuid present, memberless ones map to ``[]``), members in link order
+        (edge ``created_at``). Row shape matches :meth:`get_node_raw`.
+        The batched counterpart of ``NodeScope.members()`` for list pages.
+        """
+        out: dict[UUID, list[dict]] = {u: [] for u in node_uuids}
+        if not node_uuids:
+            return out
+        conditions = ["e.edge_type = %s", "e.from_node_uuid = ANY(%s)"]
+        params: list[Any] = [MEMBERSHIP_EDGE_TYPE, list(node_uuids)]
+        if self._namespace is not None:
+            conditions.append("e.namespace = %s")
+            params.append(self._namespace)
+        sql = (
+            "SELECT e.from_node_uuid, m.uuid, m.node_type, m.name, m.data, m.parent_uuid, m.path, "
+            "m.created_at, m.updated_at "
+            f"FROM {P}edge e JOIN {P}node m ON m.uuid = e.to_node_uuid "
+            f"WHERE {' AND '.join(conditions)} ORDER BY e.created_at, e.uuid::text"
+        )
+        async with self._read_conn() as conn:
+            rows = await (await conn.execute(sql, params)).fetchall()  # ty: ignore[invalid-argument-type]
+        for r in rows:
+            out[r[0]].append(
+                {
+                    "uuid": r[1],
+                    "node_type": r[2],
+                    "name": r[3],
+                    "data": r[4],
+                    "parent_uuid": r[5],
+                    "path": r[6],
+                    "created_at": r[7],
+                    "updated_at": r[8],
+                }
+            )
+        return out
 
     async def list_series(self, owner_uuid: UUID, *, owner_col: str = "node_uuid") -> list[dict]:
         """List the series catalog owned by a node (or edge).
