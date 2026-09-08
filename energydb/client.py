@@ -893,6 +893,55 @@ class AsyncClient:
             for r in rows
         ]
 
+    async def list_series_raw(
+        self,
+        *,
+        node_uuids: list[UUID] | None = None,
+        data_type: str | list[str] | None = None,
+    ) -> list[dict]:
+        """List raw series declaration rows — the series counterpart of
+        :meth:`list_nodes_raw`.
+
+        Filters compose with AND: ``node_uuids`` (series owned by any of the
+        given nodes), ``data_type`` (one string or a list). On a namespaced
+        view the rows are additionally constrained to the view's namespace
+        explicitly, independent of whether RLS policies are installed. Rows
+        are ``{series_id, node_uuid, edge_uuid, data_type, name,
+        canonical_unit, timeseries_type, inserted_at}``, ordered by
+        ``(inserted_at, series_id)`` so insertion order is stable.
+        """
+        conditions: list[str] = []
+        params: list[Any] = []
+        if self._namespace is not None:
+            conditions.append("namespace = %s")
+            params.append(self._namespace)
+        if node_uuids is not None:
+            conditions.append("node_uuid = ANY(%s)")
+            params.append(list(node_uuids))
+        if data_type is not None:
+            conditions.append("data_type = ANY(%s)")
+            params.append([data_type] if isinstance(data_type, str) else list(data_type))
+        where = " AND ".join(conditions) if conditions else "TRUE"
+        sql = (
+            "SELECT series_id, node_uuid, edge_uuid, data_type, name, canonical_unit, timeseries_type, inserted_at "
+            f"FROM {P}series WHERE {where} ORDER BY inserted_at, series_id"
+        )
+        async with self._read_conn() as conn:
+            rows = await (await conn.execute(sql, params)).fetchall()  # ty: ignore[invalid-argument-type]
+        return [
+            {
+                "series_id": r[0],
+                "node_uuid": r[1],
+                "edge_uuid": r[2],
+                "data_type": r[3],
+                "name": r[4],
+                "canonical_unit": r[5],
+                "timeseries_type": r[6],
+                "inserted_at": r[7],
+            }
+            for r in rows
+        ]
+
     async def members_raw(self, node_uuids: list[UUID]) -> dict[UUID, list[dict]]:
         """Resolve Membership edges for a batch of aggregates in one query.
 
