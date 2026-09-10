@@ -893,6 +893,59 @@ class AsyncClient:
             for r in rows
         ]
 
+    async def aggregate_nodes_raw(
+        self,
+        *,
+        node_type: str | list[str] | None = None,
+        sum_data_fields: list[str] | None = None,
+        group_by_type: bool = False,
+    ) -> list[dict]:
+        """Aggregate node rows with SQL-side filtering — the COUNT/SUM
+        counterpart of :meth:`list_nodes_raw`.
+
+        Counts rows and optionally SUMs numeric ``data`` fields (non-numeric
+        or missing values are ignored), optionally grouped by ``node_type``.
+        On a namespaced view the rows are additionally constrained to the
+        view's namespace explicitly, independent of whether RLS policies are
+        installed. Rows are ``{node_type (None when ungrouped), count,
+        sums: {field: float | None}}``.
+        """
+        conditions: list[str] = []
+        where_params: list[Any] = []
+        if self._namespace is not None:
+            conditions.append("namespace = %s")
+            where_params.append(self._namespace)
+        if node_type is not None:
+            conditions.append("node_type = ANY(%s)")
+            where_params.append([node_type] if isinstance(node_type, str) else list(node_type))
+        where = " AND ".join(conditions) if conditions else "TRUE"
+        fields = list(sum_data_fields or [])
+        sum_sql = ""
+        sum_params: list[Any] = []
+        for f in fields:
+            # jsonb_typeof guards the cast: a text value in the field would
+            # otherwise abort the whole aggregate.
+            sum_sql += ", SUM(CASE WHEN jsonb_typeof(data->%s) = 'number' THEN (data->>%s)::float8 END)"
+            sum_params.extend([f, f])
+        group_sql = "node_type, " if group_by_type else ""
+        sql = f"SELECT {group_sql}count(*){sum_sql} FROM {P}node WHERE {where}" + (
+            " GROUP BY node_type" if group_by_type else ""
+        )
+        # Placeholders bind in SQL-string order: the SELECT sums come first.
+        async with self._read_conn() as conn:
+            rows = await (await conn.execute(sql, sum_params + where_params)).fetchall()  # ty: ignore[invalid-argument-type]
+        out: list[dict] = []
+        for r in rows:
+            offset = 1 if group_by_type else 0
+            out.append(
+                {
+                    "node_type": r[0] if group_by_type else None,
+                    "count": r[offset],
+                    "sums": {f: r[offset + 1 + i] for i, f in enumerate(fields)},
+                }
+            )
+        return out
+
     async def list_series_raw(
         self,
         *,
