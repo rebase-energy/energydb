@@ -120,6 +120,16 @@ async def create_node_raw(
     return uuid_val
 
 
+def _reject_self_loop(from_node_uuid: UUID, to_node_uuid: UUID) -> None:
+    """An edge connects two DISTINCT nodes.
+
+    :meth:`EdgeScope.move_to` has always enforced this; creation now does
+    too, so an edge can never be created in a state a move would refuse.
+    """
+    if from_node_uuid == to_node_uuid:
+        raise ValidationError("Edge endpoints must be distinct nodes.")
+
+
 async def create_edge_raw(
     conn,
     *,
@@ -136,11 +146,13 @@ async def create_edge_raw(
     :func:`create_node_raw`: ``edge_type`` is stored verbatim and the caller's
     ``data`` becomes the JSONB blob. Create-only (no uuid upsert): a collision
     on the multigraph key ``(edge_type, from, to, name)`` raises
-    :class:`AlreadyExistsError`. Endpoints must already exist in the caller's
-    namespace — a missing (or foreign, under RLS) endpoint surfaces as the FK
+    :class:`AlreadyExistsError`, and two identical endpoints raise
+    :class:`~energydb.errors.ValidationError`. Endpoints must already exist
+    in the caller's namespace — a missing (or foreign, under RLS) endpoint surfaces as the FK
     violation. Caller controls the transaction (no commit).
     """
     uuid_val: UUID = uuid if uuid is not None else uuid7()
+    _reject_self_loop(from_node_uuid, to_node_uuid)
     if name is not None:
         validate_name(name, kind="edge")
     async with map_edge_conflict():
@@ -181,6 +193,7 @@ async def create_edge(
 
     from_uuid = _endpoint_uuid(edm_obj, "from_element", tree_root)
     to_uuid = _endpoint_uuid(edm_obj, "to_element", tree_root)
+    _reject_self_loop(from_uuid, to_uuid)
 
     async with map_edge_conflict():
         row = await (

@@ -783,6 +783,7 @@ class AsyncClient:
         node_type: str | list[str] | None = None,
         parents: list[UUID] | None = None,
         uuids: list[UUID] | None = None,
+        data_filters: dict[str, list[Any]] | None = None,
         after: tuple[str, UUID] | None = None,
         limit: int | None = None,
     ) -> list[dict]:
@@ -791,7 +792,9 @@ class AsyncClient:
         Filters compose with AND: ``node_type`` (one string or a list),
         ``parents`` (direct children of any of the given nodes), ``uuids``
         (a batched :meth:`get_node_raw` — missing/foreign ids are simply
-        absent from the result). On a
+        absent from the result), ``data_filters`` (``{json_key: [values]}``
+        matched against the ``data`` JSONB as text, values OR-ed within a key
+        and AND-ed across keys). On a
         namespaced view the rows are additionally constrained to the view's
         namespace explicitly, independent of whether RLS policies are
         installed. ``after`` is a ``(name, uuid)`` keyset cursor matching
@@ -812,6 +815,11 @@ class AsyncClient:
         if uuids is not None:
             conditions.append("uuid = ANY(%s)")
             params.append(list(uuids))
+        for key, values in (data_filters or {}).items():
+            # ->> compares as text: works for strings, numbers and booleans
+            # written by the caller's own schema, and needs no cast per type.
+            conditions.append("data->>%s = ANY(%s)")
+            params.extend([key, [str(v) for v in values]])
         if after is not None:
             conditions.append("(name, uuid::text) > (%s, %s)")
             params.extend([after[0], str(after[1])])
@@ -845,18 +853,27 @@ class AsyncClient:
         edge_type: str | list[str] | None = None,
         from_nodes: list[UUID] | None = None,
         to_nodes: list[UUID] | None = None,
+        uuids: list[UUID] | None = None,
+        data_filters: dict[str, list[Any]] | None = None,
+        after: tuple[str, UUID] | None = None,
+        limit: int | None = None,
     ) -> list[dict]:
         """List raw edge rows with SQL-side filtering — the edge counterpart
         of :meth:`list_nodes_raw`.
 
         Filters compose with AND: ``edge_type`` (one string or a list),
         ``from_nodes`` / ``to_nodes`` (edges leaving / arriving at any of the
-        given nodes). On a namespaced view the rows are additionally
-        constrained to the view's namespace explicitly, independent of
-        whether RLS policies are installed. Rows are
-        ``{uuid, edge_type, name, from_node_uuid, to_node_uuid, data,
-        created_at, updated_at}``, ordered by ``(created_at, uuid)`` so
-        insertion order is stable.
+        given nodes), ``uuids`` (a batched fetch by id). On a namespaced view
+        the rows are additionally constrained to the view's namespace
+        explicitly, independent of whether RLS policies are installed. Rows
+        are ``{uuid, edge_type, name, from_node_uuid, to_node_uuid, data,
+        created_at, updated_at}``.
+
+        Ordering follows :meth:`list_nodes_raw` — ``ORDER BY name, uuid`` with
+        an unnamed edge sorting as the empty string — so ``after`` is the same
+        ``(name, uuid)`` keyset cursor and ``limit`` caps the page. Without
+        ``after``/``limit`` the rows come back in insertion order
+        (``created_at, uuid``) as before.
         """
         conditions: list[str] = []
         params: list[Any] = []
@@ -872,11 +889,25 @@ class AsyncClient:
         if to_nodes is not None:
             conditions.append("to_node_uuid = ANY(%s)")
             params.append(list(to_nodes))
+        if uuids is not None:
+            conditions.append("uuid = ANY(%s)")
+            params.append(list(uuids))
+        for key, values in (data_filters or {}).items():
+            conditions.append("data->>%s = ANY(%s)")
+            params.extend([key, [str(v) for v in values]])
+        keyset = after is not None or limit is not None
+        if after is not None:
+            conditions.append("(COALESCE(name, ''), uuid::text) > (%s, %s)")
+            params.extend([after[0], str(after[1])])
         where = " AND ".join(conditions) if conditions else "TRUE"
+        order = "COALESCE(name, ''), uuid::text" if keyset else "created_at, uuid::text"
         sql = (
             "SELECT uuid, edge_type, name, from_node_uuid, to_node_uuid, data, created_at, updated_at "
-            f"FROM {P}edge WHERE {where} ORDER BY created_at, uuid::text"
+            f"FROM {P}edge WHERE {where} ORDER BY {order}"
         )
+        if limit is not None:
+            sql += " LIMIT %s"
+            params.append(limit)
         async with self._read_conn() as conn:
             rows = await (await conn.execute(sql, params)).fetchall()  # ty: ignore[invalid-argument-type]
         return [
@@ -908,7 +939,8 @@ class AsyncClient:
         On a namespaced view the rows are additionally constrained to the
         view's namespace explicitly, independent of whether RLS policies are
         installed. Rows are ``{node_type (None when ungrouped), count,
-        sums: {field: float | None}}``.
+        max_updated_at, sums: {field: float | None}}`` — ``max_updated_at``
+        makes a collection ETag a single query.
         """
         conditions: list[str] = []
         where_params: list[Any] = []
@@ -928,7 +960,7 @@ class AsyncClient:
             sum_sql += ", SUM(CASE WHEN jsonb_typeof(data->%s) = 'number' THEN (data->>%s)::float8 END)"
             sum_params.extend([f, f])
         group_sql = "node_type, " if group_by_type else ""
-        sql = f"SELECT {group_sql}count(*){sum_sql} FROM {P}node WHERE {where}" + (
+        sql = f"SELECT {group_sql}count(*), max(updated_at){sum_sql} FROM {P}node WHERE {where}" + (
             " GROUP BY node_type" if group_by_type else ""
         )
         # Placeholders bind in SQL-string order: the SELECT sums come first.
@@ -941,22 +973,61 @@ class AsyncClient:
                 {
                     "node_type": r[0] if group_by_type else None,
                     "count": r[offset],
-                    "sums": {f: r[offset + 1 + i] for i, f in enumerate(fields)},
+                    "max_updated_at": r[offset + 1],
+                    "sums": {f: r[offset + 2 + i] for i, f in enumerate(fields)},
                 }
             )
         return out
+
+    async def aggregate_edges_raw(
+        self,
+        *,
+        edge_type: str | list[str] | None = None,
+        sum_data_fields: list[str] | None = None,
+    ) -> dict:
+        """Aggregate edge rows — the edge counterpart of
+        :meth:`aggregate_nodes_raw`. Returns ``{count, max_updated_at,
+        sums: {field: float | None}}``, namespace-constrained like the other
+        raw listings.
+        """
+        conditions: list[str] = []
+        where_params: list[Any] = []
+        if self._namespace is not None:
+            conditions.append("namespace = %s")
+            where_params.append(self._namespace)
+        if edge_type is not None:
+            conditions.append("edge_type = ANY(%s)")
+            where_params.append([edge_type] if isinstance(edge_type, str) else list(edge_type))
+        where = " AND ".join(conditions) if conditions else "TRUE"
+        fields = list(sum_data_fields or [])
+        sum_sql = ""
+        sum_params: list[Any] = []
+        for f in fields:
+            sum_sql += ", SUM(CASE WHEN jsonb_typeof(data->%s) = 'number' THEN (data->>%s)::float8 END)"
+            sum_params.extend([f, f])
+        sql = f"SELECT count(*), max(updated_at){sum_sql} FROM {P}edge WHERE {where}"
+        async with self._read_conn() as conn:
+            row = await (await conn.execute(sql, sum_params + where_params)).fetchone()  # ty: ignore[invalid-argument-type]
+        assert row is not None  # count(*) always returns a row
+        return {
+            "count": row[0],
+            "max_updated_at": row[1],
+            "sums": {f: row[2 + i] for i, f in enumerate(fields)},
+        }
 
     async def list_series_raw(
         self,
         *,
         node_uuids: list[UUID] | None = None,
+        edge_uuids: list[UUID] | None = None,
         data_type: str | list[str] | None = None,
     ) -> list[dict]:
         """List raw series declaration rows — the series counterpart of
         :meth:`list_nodes_raw`.
 
-        Filters compose with AND: ``node_uuids`` (series owned by any of the
-        given nodes), ``data_type`` (one string or a list). On a namespaced
+        Filters compose with AND: ``node_uuids`` / ``edge_uuids`` (series
+        owned by any of the given nodes / edges — a series has exactly one
+        owner), ``data_type`` (one string or a list). On a namespaced
         view the rows are additionally constrained to the view's namespace
         explicitly, independent of whether RLS policies are installed. Rows
         are ``{series_id, node_uuid, edge_uuid, data_type, name,
@@ -971,6 +1042,9 @@ class AsyncClient:
         if node_uuids is not None:
             conditions.append("node_uuid = ANY(%s)")
             params.append(list(node_uuids))
+        if edge_uuids is not None:
+            conditions.append("edge_uuid = ANY(%s)")
+            params.append(list(edge_uuids))
         if data_type is not None:
             conditions.append("data_type = ANY(%s)")
             params.append([data_type] if isinstance(data_type, str) else list(data_type))
