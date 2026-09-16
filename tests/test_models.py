@@ -64,6 +64,22 @@ class TestEdgeModel:
             "updated_at",
         }
 
+    def test_ordered_pair_unique(self):
+        names = {c.name for c in Edge.__table__.constraints if getattr(c, "name", None)}
+        assert "edge_uniq" in names
+
+    def test_undirected_pair_index(self):
+        """One row per UNORDERED pair for undirected edges: unique, partial on
+        ``data.directed = false``, NULLS NOT DISTINCT like edge_uniq."""
+        idx = next(i for i in Edge.__table__.indexes if i.name == "edge_pair_undirected_uniq")
+        assert idx.unique is True
+        pg = idx.dialect_options["postgresql"]
+        assert pg["nulls_not_distinct"] is True
+        assert "directed" in str(pg["where"])
+        rendered = [str(e) for e in idx.expressions]
+        assert any("LEAST(from_node_uuid, to_node_uuid)" in e for e in rendered)
+        assert any("GREATEST(from_node_uuid, to_node_uuid)" in e for e in rendered)
+
 
 class TestSeriesModel:
     def test_table_name(self):

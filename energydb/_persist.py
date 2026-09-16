@@ -49,35 +49,55 @@ _NS_SQL = "COALESCE(NULLIF(current_setting('energydb.namespace', true), ''), 'de
 # node_type, so raw rows reconstruct through the same registry.
 MEMBERSHIP_EDGE_TYPE = edm.Membership.__name__
 
+# Membership edges carry the *relationship* they express in ``name``: an
+# aggregate may group the same node under several named relationships (a
+# country's ``zones`` and its ``plants``), and edge_uniq tells them apart by
+# name. Unqualified membership (``add_member(x)``, ``register_tree``) uses this.
+DEFAULT_MEMBERSHIP_NAME = "members"
+
+# The constraints that mean "this edge already exists", keyed by the DB name
+# PostgreSQL reports in ``diag.constraint_name``.
+_EDGE_CONFLICT_MESSAGES = {
+    "edge_uniq": (
+        "An edge with this (edge_type, from_node_uuid, to_node_uuid, name) already exists{collision} "
+        "Parallel edges between the same endpoints are supported, but each needs a distinct "
+        "name (an unnamed edge counts as a name of its own, so there can be only one)."
+    ),
+    "edge_pair_undirected_uniq": (
+        "An undirected edge of this type already connects these two nodes, in either orientation{collision} "
+        "An undirected edge is one physical link, so a second one between the same pair needs a "
+        "distinct name."
+    ),
+}
+
 
 @contextlib.asynccontextmanager
 async def map_edge_conflict():
-    """Map an ``edge_uniq`` violation to :class:`AlreadyExistsError`.
+    """Map an edge uniqueness violation to :class:`AlreadyExistsError`.
 
-    ``edge_uniq`` is ``(edge_type, from_node_uuid, to_node_uuid, name)`` with
-    ``NULLS NOT DISTINCT``, so it fires when a *new* edge (or a rename / move
-    of an existing one) lands on a quadruple another edge already occupies,
-    including two unnamed edges on the same endpoint pair and type. Wrap the
-    statement rather than the whole transaction: the caller owns the
+    Two constraints say "already exists": ``edge_uniq`` on the ordered
+    ``(edge_type, from_node_uuid, to_node_uuid, name)`` with ``NULLS NOT
+    DISTINCT`` (so two unnamed edges on the same pair and type collide), and
+    ``edge_pair_undirected_uniq`` on the unordered pair for edges whose
+    ``data.directed`` is ``false``. Either fires when a *new* edge, or a rename /
+    move / data update of an existing one, lands on a key another edge occupies.
+    Wrap the statement rather than the whole transaction: the caller owns the
     transaction boundary, and every other integrity error stays untouched.
 
     PostgreSQL's DETAIL line already names the colliding key, so it is quoted
     verbatim rather than re-derived; the raise site does not need to know which
-    of the four columns the caller was changing.
+    column the caller was changing.
     """
     try:
         yield
     except psycopg.errors.UniqueViolation as exc:
         diag = getattr(exc, "diag", None)
-        if getattr(diag, "constraint_name", None) != "edge_uniq":
+        message = _EDGE_CONFLICT_MESSAGES.get(getattr(diag, "constraint_name", None) or "")
+        if message is None:
             raise
         detail = (getattr(diag, "message_detail", None) or "").strip()
         collision = f": {detail}" if detail else "."
-        raise AlreadyExistsError(
-            f"An edge with this (edge_type, from_node_uuid, to_node_uuid, name) already exists{collision} "
-            f"Parallel edges between the same endpoints are supported, but each needs a distinct "
-            f"name (an unnamed edge counts as a name of its own, so there can be only one)."
-        ) from exc
+        raise AlreadyExistsError(message.format(collision=collision)) from exc
 
 
 async def create_node_raw(
@@ -544,7 +564,7 @@ def _collect_target_state(
         edge_snaps[eid] = EdgeSnapshot(
             uuid=eid,
             edge_type=edm.Membership.__name__,
-            name=None,
+            name=DEFAULT_MEMBERSHIP_NAME,
             from_node_uuid=agg_uuid,
             to_node_uuid=member_uuid,
             data={},

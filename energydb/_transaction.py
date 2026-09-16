@@ -16,8 +16,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from energydb._persist import create_edge_raw, register_tree_under
-from energydb.diff import EdgeChange, EdgeSnapshot, NodeChange, TreeDiff
+from energydb._persist import create_edge_raw, create_node_raw, register_tree_under
+from energydb.diff import EdgeChange, EdgeSnapshot, NodeChange, NodeSnapshot, TreeDiff
 from energydb.paths import resolve_node_uuid
 
 if TYPE_CHECKING:
@@ -132,6 +132,46 @@ class Transaction:
         self._node_changes.extend(diff.node_changes)
         self._edge_changes.extend(diff.edge_changes)
         return root_uuid
+
+    async def create_node(
+        self,
+        *,
+        node_type: str,
+        name: str,
+        data: dict | None = None,
+        parent_uuid: UUID | None = None,
+        uuid: UUID | None = None,
+    ) -> UUID:
+        """Create one raw node inside this transaction.
+
+        Mirrors :meth:`Client.create_node <energydb.AsyncClient.create_node>`
+        (EDM-free, create-only; ``parent_uuid`` rather than a path, since the
+        caller inside a transaction already holds uuids) but reuses the
+        transaction's connection and extends the change log so the insert
+        shows up in :meth:`preview`. Pairs with :meth:`get_node` +
+        ``add_member`` to create a grouping and link its members atomically.
+        """
+        new_uuid = await create_node_raw(
+            self._conn,
+            node_type=node_type,
+            name=name,
+            data=data,
+            parent_uuid=parent_uuid,
+            uuid=uuid,
+        )
+        self._node_changes.append(
+            NodeChange(
+                old=None,
+                new=NodeSnapshot(
+                    uuid=new_uuid,
+                    node_type=node_type,
+                    name=name,
+                    parent_uuid=parent_uuid,
+                    data=data or {},
+                ),
+            )
+        )
+        return new_uuid
 
     async def create_edge_raw(
         self,

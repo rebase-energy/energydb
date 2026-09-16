@@ -1069,12 +1069,14 @@ class AsyncClient:
             for r in rows
         ]
 
-    async def members_raw(self, node_uuids: list[UUID]) -> dict[UUID, list[dict]]:
+    async def members_raw(self, node_uuids: list[UUID], *, name: str | None = None) -> dict[UUID, list[dict]]:
         """Resolve Membership edges for a batch of aggregates in one query.
 
         Returns ``{aggregate_uuid: [member node rows]}`` (every requested
         uuid present, memberless ones map to ``[]``), members in link order
-        (edge ``created_at``). Row shape matches :meth:`get_node_raw`.
+        (edge ``created_at``). Row shape matches :meth:`get_node_raw`, plus
+        ``relationship``: the edge ``name`` the membership was created under.
+        ``name`` narrows to one relationship; the default spans all of them.
         The batched counterpart of ``NodeScope.members()`` for list pages.
         """
         out: dict[UUID, list[dict]] = {u: [] for u in node_uuids}
@@ -1082,12 +1084,15 @@ class AsyncClient:
             return out
         conditions = ["e.edge_type = %s", "e.from_node_uuid = ANY(%s)"]
         params: list[Any] = [MEMBERSHIP_EDGE_TYPE, list(node_uuids)]
+        if name is not None:
+            conditions.append("e.name = %s")
+            params.append(name)
         if self._namespace is not None:
             conditions.append("e.namespace = %s")
             params.append(self._namespace)
         sql = (
             "SELECT e.from_node_uuid, m.uuid, m.node_type, m.name, m.data, m.parent_uuid, m.path, "
-            "m.created_at, m.updated_at "
+            "m.created_at, m.updated_at, e.name "
             f"FROM {P}edge e JOIN {P}node m ON m.uuid = e.to_node_uuid "
             f"WHERE {' AND '.join(conditions)} ORDER BY e.created_at, e.uuid::text"
         )
@@ -1104,6 +1109,7 @@ class AsyncClient:
                     "path": r[6],
                     "created_at": r[7],
                     "updated_at": r[8],
+                    "relationship": r[9],
                 }
             )
         return out

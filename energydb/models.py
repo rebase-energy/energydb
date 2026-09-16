@@ -144,6 +144,24 @@ class Edge(Base):
             name="edge_uniq",
             postgresql_nulls_not_distinct=True,
         ),
+        # Undirected edge types (``data.directed = false``: one physical link,
+        # whose flow sign is its orientation) get one row per UNORDERED endpoint
+        # pair on top of edge_uniq's ordered one. The caller's from/to order is
+        # preserved because it *is* the sign convention; LEAST/GREATEST make the
+        # check orientation-blind instead of normalising the row. Partial: rows
+        # without ``directed = false`` (directed types, Membership) never enter
+        # the index. Expression + partial + NULLS NOT DISTINCT is PostgreSQL 15+,
+        # the floor edge_uniq already sets.
+        sa.Index(
+            "edge_pair_undirected_uniq",
+            "edge_type",
+            sa.text("LEAST(from_node_uuid, to_node_uuid)"),
+            sa.text("GREATEST(from_node_uuid, to_node_uuid)"),
+            "name",
+            unique=True,
+            postgresql_nulls_not_distinct=True,
+            postgresql_where=sa.text("data @> '{\"directed\": false}'::jsonb"),
+        ),
         # The CHECK runs only when name IS NOT NULL, and guards a key column of
         # edge_uniq.
         sa.CheckConstraint(

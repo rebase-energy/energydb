@@ -39,6 +39,7 @@ from energydb._io import WriteResult, annotate_undefined_table, execute_read
 from energydb._join import EdgeSeriesKey, SeriesKey
 from energydb._persist import (
     _NS_SQL,
+    DEFAULT_MEMBERSHIP_NAME,
     MEMBERSHIP_EDGE_TYPE,
     _fetch_edges_by_uuids,
     _fetch_nodes_by_uuids,
@@ -1011,23 +1012,33 @@ class NodeScope(_BaseScope):
             if r[0] is not None  # the LEFT-JOIN row of a childless root
         ]
 
-    async def members(self) -> list[dict]:
+    async def members(self, *, name: str | None = None) -> list[dict]:
         """Member node rows linked from this aggregate via Membership edges.
 
         Association counterpart of :meth:`children`: rows come back in link
         order (edge ``created_at``), shaped like :meth:`children` rows. Empty
         for a node with no memberships; a path-addressed miss raises.
+
+        ``name`` narrows to one named relationship (the edge ``name``, e.g.
+        ``"zones"``); the default returns members across every relationship.
         """
         frm, frm_params, where, where_params = self._node_match()
+        join = f"LEFT JOIN {P}edge e ON e.from_node_uuid = n.uuid AND e.edge_type = %s"
+        join_params = [MEMBERSHIP_EDGE_TYPE]
+        if name is not None:
+            # In the JOIN condition, not the WHERE: a node with no members
+            # under this name must still come back as the empty list.
+            join += " AND e.name = %s"
+            join_params.append(name)
         async with self._use_read_conn() as conn:
             rows = await (
                 await conn.execute(
                     f"SELECT m.uuid, m.node_type, m.name, m.data, m.parent_uuid "
                     f"FROM {frm} "
-                    f"LEFT JOIN {P}edge e ON e.from_node_uuid = n.uuid AND e.edge_type = %s "
+                    f"{join} "
                     f"LEFT JOIN {P}node m ON m.uuid = e.to_node_uuid "
                     f"WHERE {where} ORDER BY e.created_at, e.uuid::text",
-                    [*frm_params, MEMBERSHIP_EDGE_TYPE, *where_params],
+                    [*frm_params, *join_params, *where_params],
                 )
             ).fetchall()
         if not rows and self._path:
@@ -1048,13 +1059,16 @@ class NodeScope(_BaseScope):
             return target
         raise ValidationError(f"member must be a UUID, Element, or Reference, got {type(member).__name__}")
 
-    async def add_member(self, member) -> UUID:
+    async def add_member(self, member, *, name: str | None = DEFAULT_MEMBERSHIP_NAME) -> UUID:
         """Link ``member`` into this aggregate with a :class:`Membership` edge.
 
         ``member`` is a UUID, an already-persisted Element, or a Reference.
-        Create-only: linking an existing member raises
-        :class:`~energydb.errors.AlreadyExistsError`. Membership must stay
-        acyclic — self-membership or a loop through other aggregates raises
+        ``name`` is the relationship the membership expresses (the edge
+        ``name``): one node can belong to the same aggregate under several
+        names, but only once per name. Create-only: linking an existing member
+        under the same name raises :class:`~energydb.errors.AlreadyExistsError`.
+        Membership must stay acyclic across all names — self-membership or a
+        loop through other aggregates raises
         :class:`~energydb.errors.MembershipCycleError`. Returns the edge uuid.
         """
         member_uuid = self._member_uuid(member)
@@ -1095,6 +1109,7 @@ class NodeScope(_BaseScope):
                 edge_type=MEMBERSHIP_EDGE_TYPE,
                 from_node_uuid=uuid_,
                 to_node_uuid=member_uuid,
+                name=name,
             )
             if self._txn is not None:
                 self._txn._record_edge(
@@ -1102,7 +1117,7 @@ class NodeScope(_BaseScope):
                     EdgeSnapshot(
                         uuid=edge_uuid,
                         edge_type=MEMBERSHIP_EDGE_TYPE,
-                        name=None,
+                        name=name,
                         from_node_uuid=uuid_,
                         to_node_uuid=member_uuid,
                         data={},
@@ -1112,11 +1127,13 @@ class NodeScope(_BaseScope):
                 await conn.commit()
         return edge_uuid
 
-    async def remove_member(self, member) -> None:
-        """Sever ``member``'s Membership edge from this aggregate.
+    async def remove_member(self, member, *, name: str | None = DEFAULT_MEMBERSHIP_NAME) -> None:
+        """Sever ``member``'s Membership edge named ``name`` from this aggregate.
 
-        The member node itself is untouched. Raises
-        :class:`~energydb.errors.EdgeNotFoundError` if it is not a member.
+        The member node itself is untouched, and so are its memberships under
+        other names. Raises :class:`~energydb.errors.EdgeNotFoundError` if it
+        is not a member under that name. Pass ``name=None`` for edges created
+        before memberships were named.
         """
         member_uuid = self._member_uuid(member)
         async with self._use_conn() as conn:
@@ -1124,12 +1141,13 @@ class NodeScope(_BaseScope):
             row = await (
                 await conn.execute(
                     f"SELECT uuid, name, data FROM {P}edge "
-                    "WHERE from_node_uuid = %s AND to_node_uuid = %s AND edge_type = %s",
-                    (uuid_, member_uuid, MEMBERSHIP_EDGE_TYPE),
+                    "WHERE from_node_uuid = %s AND to_node_uuid = %s AND edge_type = %s "
+                    "AND name IS NOT DISTINCT FROM %s",
+                    (uuid_, member_uuid, MEMBERSHIP_EDGE_TYPE, name),
                 )
             ).fetchone()
             if row is None:
-                raise EdgeNotFoundError(f"{member_uuid} is not a member of {uuid_}")
+                raise EdgeNotFoundError(f"{member_uuid} is not a member of {uuid_} under {name!r}")
             await conn.execute(f"DELETE FROM {P}edge WHERE uuid = %s", (row[0],))
             if self._txn is not None:
                 self._txn._record_edge(
@@ -1706,10 +1724,13 @@ class EdgeScope(_BaseScope):
         op = "data = %s" if replace_data else "data = data || %s"
 
         async def _do(conn, edge_uuid: UUID) -> None:
-            await conn.execute(
-                f"UPDATE {P}edge SET {op}, updated_at = now() WHERE uuid = %s",
-                (Jsonb(data), edge_uuid),
-            )
+            # ``data.directed`` is a key of edge_pair_undirected_uniq, so a data
+            # update can collide the same way a rename or move can.
+            async with map_edge_conflict():
+                await conn.execute(
+                    f"UPDATE {P}edge SET {op}, updated_at = now() WHERE uuid = %s",
+                    (Jsonb(data), edge_uuid),
+                )
 
         return await self._apply_mutation(_do, dry_run=dry_run)
 
