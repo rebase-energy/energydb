@@ -853,6 +853,7 @@ class AsyncClient:
         edge_type: str | list[str] | None = None,
         from_nodes: list[UUID] | None = None,
         to_nodes: list[UUID] | None = None,
+        touching: list[UUID] | None = None,
         uuids: list[UUID] | None = None,
         data_filters: dict[str, list[Any]] | None = None,
         after: tuple[str, UUID] | None = None,
@@ -863,7 +864,8 @@ class AsyncClient:
 
         Filters compose with AND: ``edge_type`` (one string or a list),
         ``from_nodes`` / ``to_nodes`` (edges leaving / arriving at any of the
-        given nodes), ``uuids`` (a batched fetch by id). On a namespaced view
+        given nodes), ``touching`` (edges with any of the given nodes at
+        *either* end), ``uuids`` (a batched fetch by id). On a namespaced view
         the rows are additionally constrained to the view's namespace
         explicitly, independent of whether RLS policies are installed. Rows
         are ``{uuid, edge_type, name, from_node_uuid, to_node_uuid, data,
@@ -889,6 +891,9 @@ class AsyncClient:
         if to_nodes is not None:
             conditions.append("to_node_uuid = ANY(%s)")
             params.append(list(to_nodes))
+        if touching is not None:
+            conditions.append("(from_node_uuid = ANY(%s) OR to_node_uuid = ANY(%s))")
+            params.extend([list(touching), list(touching)])
         if uuids is not None:
             conditions.append("uuid = ANY(%s)")
             params.append(list(uuids))
