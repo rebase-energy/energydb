@@ -42,6 +42,7 @@ from psycopg_pool import AsyncConnectionPool
 from sqlalchemy import create_engine
 from timedatamodel import DataType, TimeSeries, TimeSeriesType
 from timedb import TimeDBClient, UnchangedScope, profiling
+from timedb import read as timedb_read
 
 from energydb import runs as runs_mod
 from energydb._ch_meta_engine import (
@@ -1074,6 +1075,80 @@ class AsyncClient:
             for r in rows
         ]
 
+    # ---- Fleet-level series aggregates ---------------------------------------
+    # Thin async wrappers over timedb's one-query aggregates, keyed by
+    # ``series_id`` as :meth:`list_series_raw` reports it. They carry no
+    # namespace check of their own: callers pass ids they resolved through a
+    # namespace-bound listing, which is what makes them theirs to read.
+
+    async def series_extents_raw(
+        self,
+        series_ids: list[int],
+        *,
+        start_valid: datetime | None = None,
+        end_valid: datetime | None = None,
+        end_known: datetime | None = None,
+    ) -> dict[int, dict]:
+        """Per series: first/last ``valid_time``, latest ``knowledge_time``
+        and ``change_time``, stored ``rows`` and distinct ``points`` in the
+        window. See :func:`timedb.read.series_extents`."""
+        return await asyncio.to_thread(
+            timedb_read.series_extents,
+            self.td._ch,
+            list(series_ids),
+            start_valid=start_valid,
+            end_valid=end_valid,
+            end_known=end_known,
+        )
+
+    async def latest_points_raw(
+        self,
+        series_ids: list[int],
+        *,
+        end_valid: datetime | None = None,
+        end_known: datetime | None = None,
+    ) -> dict[int, tuple[datetime, float | None]]:
+        """The resolved value at each series' latest ``valid_time``. See
+        :func:`timedb.read.latest_points`."""
+        return await asyncio.to_thread(
+            timedb_read.latest_points, self.td._ch, list(series_ids), end_valid=end_valid, end_known=end_known
+        )
+
+    async def bucketed_stats_raw(
+        self,
+        series_ids: list[int],
+        *,
+        start_valid: datetime,
+        end_valid: datetime,
+        bucket_us: int,
+        end_known: datetime | None = None,
+    ) -> dict[int, list[dict]]:
+        """Per series and time bucket of the resolved view: count, min, max,
+        mean, first, last. See :func:`timedb.read.bucketed_stats`."""
+        return await asyncio.to_thread(
+            timedb_read.bucketed_stats,
+            self.td._ch,
+            list(series_ids),
+            start_valid=start_valid,
+            end_valid=end_valid,
+            bucket_us=bucket_us,
+            end_known=end_known,
+        )
+
+    async def resolved_stats_raw(
+        self,
+        series_ids: list[int],
+        *,
+        start_valid: datetime | None = None,
+        end_valid: datetime | None = None,
+    ) -> tuple[int, bool]:
+        """``(max per-series resolved point count, has_versions)`` for the
+        window, for downsampling decisions across many series at once. See
+        :func:`timedb.read.resolved_stats`."""
+        return await asyncio.to_thread(
+            timedb_read.resolved_stats, self.td._ch, list(series_ids), start_valid, end_valid
+        )
+
     async def members_raw(self, node_uuids: list[UUID], *, name: str | None = None) -> dict[UUID, list[dict]]:
         """Resolve Membership edges for a batch of aggregates in one query.
 
@@ -1374,6 +1449,8 @@ class AsyncClient:
         end_known: datetime | None = None,
         include_updates: bool = False,
         include_knowledge_time: bool = False,
+        bucket_us: int | None = None,
+        bucket_dedup: bool = True,
         output: Output = "frame",
         backend: Backend = "polars",
         on_missing: OnMissing = "raise",
@@ -1436,6 +1513,12 @@ class AsyncClient:
         unregistered series are affected: a structurally invalid manifest
         (missing or ambiguous routing column, wrong dtype, null routing value)
         raises either way.
+
+        ``bucket_us`` averages the resolved view per time bucket in ClickHouse
+        (see :func:`timedb.read.read`); ``bucket_dedup=False`` picks the
+        single-pass aggregate for series known to hold one row per
+        ``valid_time``. Not combinable with ``include_updates`` /
+        ``include_knowledge_time``.
         """
         with profiling._phase(profiling.PHASE_EDB_OUTPUT_CONVERT):
             manifest = to_polars(df)
@@ -1452,6 +1535,8 @@ class AsyncClient:
             end_known=end_known,
             include_updates=include_updates,
             include_knowledge_time=include_knowledge_time,
+            bucket_us=bucket_us,
+            bucket_dedup=bucket_dedup,
             on_missing=on_missing,
             output=output,
         )
