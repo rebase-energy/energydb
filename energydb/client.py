@@ -72,7 +72,7 @@ from energydb._persist import (
     register_tree_under,
 )
 from energydb.diff import TreeDiff
-from energydb.errors import ConfigurationError, NodeNotFoundError, ValidationError
+from energydb.errors import AlreadyExistsError, ConfigurationError, NodeNotFoundError, ValidationError
 from energydb.models import CREATE_SERIES_META_VIEW, SCHEMA, Base
 from energydb.models import SQL_SCHEMA_PREFIX as P
 from energydb.paths import (
@@ -85,6 +85,7 @@ from energydb.paths import (
 )
 from energydb.scope import EdgeScope, NodeScope, _coerce_path
 from energydb.serialization import reconstruct_edge, reconstruct_node
+from energydb.series import validate_name
 
 logger = logging.getLogger(__name__)
 
@@ -1074,6 +1075,45 @@ class AsyncClient:
             }
             for r in rows
         ]
+
+    # ---- Series declarations: delete and rename ---------------------------------
+    # Ids come from :meth:`list_series_raw`; the namespace-bound connection is
+    # what keeps a foreign id from matching.
+
+    async def delete_series_raw(self, series_ids: list[int]) -> int:
+        """Delete series declarations **and** their stored values. ClickHouse
+        goes first, so a failure there changes nothing; the PG rows follow
+        under the namespace. Returns the number of declarations deleted."""
+        ids = [int(i) for i in series_ids]
+        if not ids:
+            return 0
+        await asyncio.to_thread(self.td.delete_series, ids)
+        async with self._conn() as conn:
+            cur = await conn.execute(f"DELETE FROM {P}series WHERE series_id = ANY(%s)", (ids,))
+            await conn.commit()
+            return cur.rowcount
+
+    async def rename_series_raw(self, changes: list[tuple[int, str, str]]) -> int:
+        """Set ``(data_type, name)`` per series id, all in one transaction.
+        Stored values are untouched: they key on the id. A new identity that
+        already exists on the owner raises :class:`AlreadyExistsError`."""
+        for _sid, data_type, name in changes:
+            validate_name(data_type, kind="series data_type")
+            validate_name(name, kind="series")
+        async with self._conn() as conn:
+            try:
+                count = 0
+                for sid, data_type, name in changes:
+                    cur = await conn.execute(
+                        f"UPDATE {P}series SET data_type = %s, name = %s WHERE series_id = %s",
+                        (data_type, name, int(sid)),
+                    )
+                    count += cur.rowcount
+                await conn.commit()
+            except psycopg.errors.UniqueViolation as exc:
+                await conn.rollback()
+                raise AlreadyExistsError("a series with that type and name already exists on this owner") from exc
+            return count
 
     # ---- Fleet-level series aggregates ---------------------------------------
     # Thin async wrappers over timedb's one-query aggregates, keyed by
