@@ -20,6 +20,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 import polars as pl
+from psycopg.types.json import Jsonb
 from timedb import RETENTION_TIERS
 
 from energydb.errors import AlreadyExistsError, EdgeNotFoundError, ValidationError
@@ -83,6 +84,7 @@ SERIES_INSERT_COLUMNS = (
     "timeseries_type",
     "retention",
     "description",
+    "tags",
 )
 
 
@@ -96,6 +98,7 @@ def prepare_series_row(
     timeseries_type: str,
     retention: str | None = None,
     description: str | None = None,
+    tags: dict[str, Any] | None = None,
 ) -> tuple:
     """Validate + normalize one series declaration; return the INSERT param tuple.
 
@@ -110,9 +113,21 @@ def prepare_series_row(
         retention = _DEFAULT_RETENTION_BY_SHAPE[timeseries_type]
     _validate_retention(retention)
 
+    if tags is not None and not isinstance(tags, dict):
+        raise ValidationError("tags must be a dict")
     node_uuid = owner_uuid if owner_col == "node_uuid" else None
     edge_uuid = owner_uuid if owner_col == "edge_uuid" else None
-    return (node_uuid, edge_uuid, data_type, name, canonical_unit, timeseries_type, retention, description)
+    return (
+        node_uuid,
+        edge_uuid,
+        data_type,
+        name,
+        canonical_unit,
+        timeseries_type,
+        retention,
+        description,
+        Jsonb(tags or {}),
+    )
 
 
 async def register_series(
@@ -126,6 +141,7 @@ async def register_series(
     timeseries_type: str,
     retention: str | None = None,
     description: str | None = None,
+    tags: dict[str, Any] | None = None,
 ) -> int:
     """Insert a new series row owned by ``owner_uuid``; return its series_id.
 
@@ -146,6 +162,7 @@ async def register_series(
         timeseries_type=timeseries_type,
         retention=retention,
         description=description,
+        tags=tags,
     )
     retention = params[SERIES_INSERT_COLUMNS.index("retention")]
     conflict_constraint = _CONFLICT_CONSTRAINT_BY_OWNER[owner_col]
@@ -155,8 +172,8 @@ async def register_series(
             f"""
             INSERT INTO {P}series
                 (node_uuid, edge_uuid, data_type, name, canonical_unit,
-                 timeseries_type, retention, description)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                 timeseries_type, retention, description, tags)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT ON CONSTRAINT {conflict_constraint} DO NOTHING
             RETURNING series_id
             """,

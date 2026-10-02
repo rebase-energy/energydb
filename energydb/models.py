@@ -196,6 +196,9 @@ class Series(Base):
     timeseries_type = sa.Column(sa.Text, nullable=False)
     retention = sa.Column(sa.Text, nullable=False)
     description = sa.Column(sa.Text, nullable=True)
+    # Free-form key -> value labels ("source": "entsoe"); mutable, see
+    # ``AsyncClient.set_series_tags_raw``. Flat strings by convention.
+    tags = sa.Column(JSONB, nullable=False, server_default=sa.text("'{}'::jsonb"))
     inserted_at = sa.Column(sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now())
 
     __table_args__ = (

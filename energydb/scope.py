@@ -456,13 +456,16 @@ class _BaseScope:
         timeseries_type: str | None = None,
         retention: str | None = None,
         description: str | None = None,
+        tags: dict[str, Any] | None = None,
     ) -> int:
         """Register a time series on this scope's owner (node or edge).
 
         Accepts a ``TimeSeries`` (metadata extracted) or explicit kwargs.
         When ``retention`` is omitted it is derived from
         ``timeseries_type``: ``FLAT`` (actuals) → ``'forever'``,
-        ``OVERLAPPING`` (forecasts) → ``'medium'``.
+        ``OVERLAPPING`` (forecasts) → ``'medium'``. ``tags`` are stored on a
+        new declaration only; change them later with
+        :meth:`AsyncClient.set_series_tags_raw`.
         """
         args = _normalize_series_register_args(
             ts_or_name,
@@ -478,6 +481,7 @@ class _BaseScope:
                 owner_col=self._owner_col,
                 owner_uuid=(await self._resolve_uuid(conn)),
                 retention=retention,
+                tags=tags,
                 **args,
             )
             if self._txn is None:

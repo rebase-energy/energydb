@@ -38,6 +38,7 @@ if TYPE_CHECKING:
 
 import pandas as pd
 import polars as pl
+from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 from sqlalchemy import create_engine
 from timedatamodel import DataType, TimeSeries, TimeSeriesType
@@ -1038,7 +1039,7 @@ class AsyncClient:
         view the rows are additionally constrained to the view's namespace
         explicitly, independent of whether RLS policies are installed. Rows
         are ``{series_id, node_uuid, edge_uuid, data_type, name,
-        canonical_unit, timeseries_type, inserted_at}``, ordered by
+        canonical_unit, timeseries_type, inserted_at, tags}``, ordered by
         ``(inserted_at, series_id)`` so insertion order is stable.
         """
         conditions: list[str] = []
@@ -1057,8 +1058,8 @@ class AsyncClient:
             params.append([data_type] if isinstance(data_type, str) else list(data_type))
         where = " AND ".join(conditions) if conditions else "TRUE"
         sql = (
-            "SELECT series_id, node_uuid, edge_uuid, data_type, name, canonical_unit, timeseries_type, inserted_at "
-            f"FROM {P}series WHERE {where} ORDER BY inserted_at, series_id"
+            "SELECT series_id, node_uuid, edge_uuid, data_type, name, canonical_unit, timeseries_type, inserted_at, "
+            f"tags FROM {P}series WHERE {where} ORDER BY inserted_at, series_id"
         )
         async with self._read_conn() as conn:
             rows = await (await conn.execute(sql, params)).fetchall()  # ty: ignore[invalid-argument-type]
@@ -1072,6 +1073,7 @@ class AsyncClient:
                 "canonical_unit": r[5],
                 "timeseries_type": r[6],
                 "inserted_at": r[7],
+                "tags": r[8] or {},
             }
             for r in rows
         ]
@@ -1113,6 +1115,25 @@ class AsyncClient:
             except psycopg.errors.UniqueViolation as exc:
                 await conn.rollback()
                 raise AlreadyExistsError("a series with that type and name already exists on this owner") from exc
+            return count
+
+    async def set_series_tags_raw(self, changes: list[tuple[int, dict[str, Any]]]) -> int:
+        """Replace the ``tags`` object of each series id, all in one
+        transaction, and return the number of rows touched. Callers that want
+        a merge compute it from :meth:`list_series_raw` first; the store holds
+        whatever object it is given (flat string values by convention)."""
+        for _sid, tags in changes:
+            if not isinstance(tags, dict):
+                raise ValidationError("tags must be a dict")
+        async with self._conn() as conn:
+            count = 0
+            for sid, tags in changes:
+                cur = await conn.execute(
+                    f"UPDATE {P}series SET tags = %s WHERE series_id = %s",
+                    (Jsonb(tags), int(sid)),
+                )
+                count += cur.rowcount
+            await conn.commit()
             return count
 
     # ---- Fleet-level series aggregates ---------------------------------------
@@ -1238,7 +1259,7 @@ class AsyncClient:
         """List the series catalog owned by a node (or edge).
 
         Returns ``{series_id, name, data_type, canonical_unit, timeseries_type,
-        description}`` per series. ``owner_col`` is ``"node_uuid"`` (default)
+        description, tags}`` per series. ``owner_col`` is ``"node_uuid"`` (default)
         or ``"edge_uuid"``.
 
         ``series_id`` is the timedb-internal handle (the same value
@@ -1251,7 +1272,7 @@ class AsyncClient:
         async with self._read_conn() as conn:
             rows = await (
                 await conn.execute(
-                    f"SELECT series_id, name, data_type, canonical_unit, timeseries_type, description "  # ty: ignore[invalid-argument-type]
+                    f"SELECT series_id, name, data_type, canonical_unit, timeseries_type, description, tags "  # ty: ignore[invalid-argument-type]
                     f"FROM {P}series WHERE {owner_col} = %s ORDER BY data_type, name",
                     (owner_uuid,),
                 )
@@ -1264,6 +1285,7 @@ class AsyncClient:
                 "canonical_unit": r[3],
                 "timeseries_type": r[4],
                 "description": r[5],
+                "tags": r[6] or {},
             }
             for r in rows
         ]

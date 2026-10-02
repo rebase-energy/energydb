@@ -99,6 +99,7 @@ class TestSeriesModel:
             "timeseries_type",
             "retention",
             "description",
+            "tags",
             "inserted_at",
         }
 
