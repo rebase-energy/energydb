@@ -938,24 +938,18 @@ class AsyncClient:
         node_type: str | list[str] | None = None,
         sum_data_fields: list[str] | None = None,
         group_by_type: bool = False,
-        group_by_data_field: str | None = None,
     ) -> list[dict]:
         """Aggregate node rows with SQL-side filtering — the COUNT/SUM
         counterpart of :meth:`list_nodes_raw`.
 
         Counts rows and optionally SUMs numeric ``data`` fields (non-numeric
-        or missing values are ignored), optionally grouped by ``node_type``
-        or by the text value of one ``data`` key (``group_by_data_field``;
-        rows without the key group under ``None``). The two groupings are
-        exclusive. On a namespaced view the rows are additionally constrained
-        to the view's namespace explicitly, independent of whether RLS
-        policies are installed. Rows are ``{node_type (None unless grouped by
-        type), group (None unless grouped by a data field), count,
+        or missing values are ignored), optionally grouped by ``node_type``.
+        On a namespaced view the rows are additionally constrained to the
+        view's namespace explicitly, independent of whether RLS policies are
+        installed. Rows are ``{node_type (None when ungrouped), count,
         max_updated_at, sums: {field: float | None}}`` — ``max_updated_at``
         makes a collection ETag a single query.
         """
-        if group_by_type and group_by_data_field is not None:
-            raise ValueError("group_by_type and group_by_data_field are exclusive")
         conditions: list[str] = []
         where_params: list[Any] = []
         if self._namespace is not None:
@@ -974,25 +968,18 @@ class AsyncClient:
             sum_sql += ", SUM(CASE WHEN jsonb_typeof(data->%s) = 'number' THEN (data->>%s)::float8 END)"
             sum_params.extend([f, f])
         group_sql = "node_type, " if group_by_type else ""
-        group_params: list[Any] = []
-        if group_by_data_field is not None:
-            group_sql = "data->>%s, "
-            group_params.append(group_by_data_field)
-        grouped = group_by_type or group_by_data_field is not None
         sql = f"SELECT {group_sql}count(*), max(updated_at){sum_sql} FROM {P}node WHERE {where}" + (
-            " GROUP BY 1" if grouped else ""
+            " GROUP BY node_type" if group_by_type else ""
         )
-        # Placeholders bind in SQL-string order: the SELECT list (group key,
-        # then the sums) comes first.
+        # Placeholders bind in SQL-string order: the SELECT sums come first.
         async with self._read_conn() as conn:
-            rows = await (await conn.execute(sql, group_params + sum_params + where_params)).fetchall()  # ty: ignore[invalid-argument-type]
+            rows = await (await conn.execute(sql, sum_params + where_params)).fetchall()  # ty: ignore[invalid-argument-type]
         out: list[dict] = []
         for r in rows:
-            offset = 1 if grouped else 0
+            offset = 1 if group_by_type else 0
             out.append(
                 {
                     "node_type": r[0] if group_by_type else None,
-                    "group": r[0] if group_by_data_field is not None else None,
                     "count": r[offset],
                     "max_updated_at": r[offset + 1],
                     "sums": {f: r[offset + 2 + i] for i, f in enumerate(fields)},
