@@ -1052,8 +1052,8 @@ class AsyncClient:
         view the rows are additionally constrained to the view's namespace
         explicitly, independent of whether RLS policies are installed. Rows
         are ``{series_id, node_uuid, edge_uuid, data_type, name,
-        canonical_unit, timeseries_type, inserted_at, tags}``, ordered by
-        ``(inserted_at, series_id)`` so insertion order is stable.
+        canonical_unit, timeseries_type, inserted_at, tags, retention}``,
+        ordered by ``(inserted_at, series_id)`` so insertion order is stable.
         """
         conditions: list[str] = []
         params: list[Any] = []
@@ -1072,7 +1072,7 @@ class AsyncClient:
         where = " AND ".join(conditions) if conditions else "TRUE"
         sql = (
             "SELECT series_id, node_uuid, edge_uuid, data_type, name, canonical_unit, timeseries_type, inserted_at, "
-            f"tags FROM {P}series WHERE {where} ORDER BY inserted_at, series_id"
+            f"tags, retention FROM {P}series WHERE {where} ORDER BY inserted_at, series_id"
         )
         async with self._read_conn() as conn:
             rows = await (await conn.execute(sql, params)).fetchall()  # ty: ignore[invalid-argument-type]
@@ -1087,6 +1087,7 @@ class AsyncClient:
                 "timeseries_type": r[6],
                 "inserted_at": r[7],
                 "tags": r[8] or {},
+                "retention": r[9],
             }
             for r in rows
         ]
