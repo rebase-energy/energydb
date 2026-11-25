@@ -305,6 +305,20 @@ class _BaseScope:
         ids = meta["series_id"].unique().to_list()
         return await asyncio.to_thread(timedb_read.valid_time_range, self._td._ch, ids)
 
+    async def last_valid_time_from_meta(self, meta: pl.DataFrame) -> datetime | None:
+        """The newest valid_time across the series in ``meta`` (a frame from
+        :meth:`resolve`), found by looking at recent months first. ``None``
+        when the series hold no data."""
+        ids = meta["series_id"].unique().to_list()
+        return await asyncio.to_thread(timedb_read.last_valid_time, self._td._ch, ids)
+
+    async def first_valid_time_from_meta(self, meta: pl.DataFrame) -> datetime | None:
+        """The oldest valid_time across the series in ``meta``. It has to look
+        in every part that may hold them, so ask only when it is needed.
+        ``None`` when the series hold no data."""
+        ids = meta["series_id"].unique().to_list()
+        return await asyncio.to_thread(timedb_read.first_valid_time, self._td._ch, ids)
+
     async def resolved_stats_from_meta(
         self,
         meta: pl.DataFrame,
