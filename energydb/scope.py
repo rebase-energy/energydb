@@ -1166,6 +1166,7 @@ class NodeScope(_BaseScope):
             ).fetchone()
             if row is None:
                 raise EdgeNotFoundError(f"{member_uuid} is not a member of {uuid_} under {name!r}")
+            await series_mod.note_series_of_edges(conn, [row[0]], actor=self._client._actor)
             await conn.execute(f"DELETE FROM {P}edge WHERE uuid = %s", (row[0],))
             if self._txn is not None:
                 self._txn._record_edge(
@@ -1294,8 +1295,10 @@ class NodeScope(_BaseScope):
 
         Descendants, attached edges, and series declarations go with it via
         ``ON DELETE CASCADE``; the time-series values already written to
-        ClickHouse are **not** removed. With ``dry_run=True`` nothing is
-        written and a :class:`~energydb.TreeDiff` is returned.
+        ClickHouse are **not** removed here. Every series that goes is noted
+        in ``deleted_series``, which is what a later cleanup of those values
+        works from. With ``dry_run=True`` nothing is written and a
+        :class:`~energydb.TreeDiff` is returned.
 
         Membership is association, so an aggregate's members survive its
         deletion by default (only the Membership edges cascade).
@@ -1307,12 +1310,19 @@ class NodeScope(_BaseScope):
         """
 
         async def _do(conn, node_uuid: UUID) -> None:
+            going = [node_uuid]
             if members:
-                await conn.execute(
-                    f"DELETE FROM {P}node WHERE uuid IN ("
-                    f"SELECT to_node_uuid FROM {P}edge WHERE from_node_uuid = %s AND edge_type = %s)",
-                    (node_uuid, MEMBERSHIP_EDGE_TYPE),
-                )
+                rows = await (
+                    await conn.execute(
+                        f"SELECT to_node_uuid FROM {P}edge WHERE from_node_uuid = %s AND edge_type = %s",
+                        (node_uuid, MEMBERSHIP_EDGE_TYPE),
+                    )
+                ).fetchall()
+                going += [r[0] for r in rows]
+            # Before the delete: the cascade leaves nothing to note afterwards.
+            await series_mod.note_series_of_nodes(conn, going, actor=self._client._actor)
+            if members:
+                await conn.execute(f"DELETE FROM {P}node WHERE uuid = ANY(%s)", (going[1:],))
             await conn.execute(f"DELETE FROM {P}node WHERE uuid = %s", (node_uuid,))
 
         return await self._apply_mutation(_do, dry_run=dry_run, fetch_after=False)
@@ -1785,11 +1795,13 @@ class EdgeScope(_BaseScope):
         """Delete this edge and its series declarations.
 
         The endpoint nodes are untouched, and values already in ClickHouse
-        are not removed. With ``dry_run=True`` nothing is written and a
-        :class:`~energydb.TreeDiff` is returned.
+        are not removed here: the series that go are noted in
+        ``deleted_series`` for a later cleanup. With ``dry_run=True`` nothing
+        is written and a :class:`~energydb.TreeDiff` is returned.
         """
 
         async def _do(conn, edge_uuid: UUID) -> None:
+            await series_mod.note_series_of_edges(conn, [edge_uuid], actor=self._client._actor)
             await conn.execute(f"DELETE FROM {P}edge WHERE uuid = %s", (edge_uuid,))
 
         return await self._apply_mutation(_do, dry_run=dry_run, fetch_after=False)

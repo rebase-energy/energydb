@@ -13,6 +13,7 @@ import asyncio
 import os
 from typing import Any
 from unittest.mock import MagicMock
+from uuid import uuid4
 
 import energydb.client as client_mod
 import pytest
@@ -54,6 +55,20 @@ def test_namespace_rebind_from_view(client: AsyncClient) -> None:
     assert view2._namespace == "ws-2"
     assert view._namespace == "ws-1"
     assert view2._pool is client._pool
+
+
+def test_namespace_can_name_who_it_acts_for(client: AsyncClient) -> None:
+    """The actor is only carried: a delete through the view notes it with
+    each series it takes out (``deleted_series``)."""
+    who = uuid4()
+    view = client.namespace("ws-1", actor=("user", who))
+    assert view._actor == ("user", who)
+    # Neither the root nor another view of it picks the actor up.
+    assert client._actor is None
+    assert client.namespace("ws-1")._actor is None
+    # Rebinding the namespace keeps who the view acts for, unless told otherwise.
+    assert view.namespace("ws-2")._actor == ("user", who)
+    assert view.namespace("ws-2", actor=("api_key", None))._actor == ("api_key", None)
 
 
 def test_namespace_rejects_empty(client: AsyncClient) -> None:

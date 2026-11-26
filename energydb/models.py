@@ -225,6 +225,49 @@ class Series(Base):
     )
 
 
+class DeletedSeries(Base):
+    """A series whose declaration is gone while its stored values still wait
+    to be removed from ClickHouse.
+
+    Removing one series' values there means a pass over every part of the
+    values table, so a delete only drops the ``series`` row and leaves a row
+    here; a cleanup removes the values of many series at once and stamps
+    ``cleaned_at``. Nothing can read the values in between: every read
+    resolves a ``series_id`` through ``series`` first, and ids are never
+    handed out twice.
+
+    The row copies what the declaration said (owner, type, name, tier), since
+    the owner may be gone as well: no foreign keys. ``cause`` is the delete
+    that took the series out: ``series`` (the series itself), ``node`` or
+    ``edge`` (its owner, or something above it, by cascade). ``actor_type`` /
+    ``actor_id`` are whatever the caller bound on the client (see
+    ``AsyncClient.namespace``); energydb attaches no meaning to them.
+    """
+
+    __tablename__ = "deleted_series"
+
+    series_id = sa.Column(sa.BigInteger, primary_key=True, autoincrement=False)
+    namespace = sa.Column(sa.Text, nullable=False)
+    node_uuid = sa.Column(UUID(as_uuid=True), nullable=True)
+    edge_uuid = sa.Column(UUID(as_uuid=True), nullable=True)
+    data_type = sa.Column(sa.Text, nullable=False)
+    name = sa.Column(sa.Text, nullable=False)
+    retention = sa.Column(sa.Text, nullable=False)
+    cause = sa.Column(sa.Text, nullable=False)
+    actor_type = sa.Column(sa.Text, nullable=True)
+    actor_id = sa.Column(UUID(as_uuid=True), nullable=True)
+    deleted_at = sa.Column(sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now())
+    cleaned_at = sa.Column(sa.DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        sa.CheckConstraint("(node_uuid IS NULL) <> (edge_uuid IS NULL)", name="deleted_series_owner_xor"),
+        sa.CheckConstraint("cause IN ('series','node','edge')", name="deleted_series_cause_valid"),
+        # What a cleanup scans: the rows still waiting, oldest first.
+        sa.Index("ix_deleted_series_pending", "deleted_at", postgresql_where=sa.text("cleaned_at IS NULL")),
+        {"schema": SCHEMA},
+    )
+
+
 class Run(Base):
     """Run metadata. ``run_id`` is client-generated (uuid7 → UInt64 truncate),
     so writes don't wait on a PG allocation round-trip.

@@ -86,7 +86,7 @@ from energydb.paths import (
 )
 from energydb.scope import EdgeScope, NodeScope, _coerce_path
 from energydb.serialization import reconstruct_edge, reconstruct_node
-from energydb.series import validate_name
+from energydb.series import Actor, delete_and_note_series, validate_name
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +112,9 @@ class AsyncClient:
     # namespace shadow both per-instance and never own the pool's lifecycle.
     _namespace: str | None = None
     _owns_pool: bool = True
+    # Who a view acts for, as the caller named it: recorded with the series a
+    # delete through the view takes out (``deleted_series``). None on the root.
+    _actor: Actor = None
 
     def __init__(
         self,
@@ -189,7 +192,7 @@ class AsyncClient:
         ns = f", namespace={self._namespace!r}" if self._namespace is not None else ""
         return f"AsyncClient(pg={self._safe_dsn()!r}{ns})"
 
-    def namespace(self, ns: str) -> AsyncClient:
+    def namespace(self, ns: str, *, actor: Actor = None) -> AsyncClient:
         """Return a view of this client bound to one namespace.
 
         The view shares the parent's connection pool and ClickHouse client and
@@ -206,6 +209,10 @@ class AsyncClient:
         table reads PG with its own RLS-bypassing credentials, so views always
         take the sequential resolve until its predicate carries the namespace.
         Results are identical and namespace-enforced.
+
+        ``actor`` is an optional ``(actor_type, actor_id)`` naming who the view
+        acts for. energydb only stores it: every series a delete through the
+        view takes out is noted in ``deleted_series`` with it.
         """
         if not ns:
             raise ValidationError("namespace must be a non-empty string")
@@ -213,6 +220,8 @@ class AsyncClient:
         clone.__dict__ = {
             **self.__dict__,
             "_namespace": ns,
+            # Rebinding a view to another namespace keeps who it acts for.
+            "_actor": actor if actor is not None else self._actor,
             "_owns_pool": False,
             "_engine_unavailable": True,
         }
@@ -365,13 +374,13 @@ class AsyncClient:
 
         With a named schema, drops the whole schema (CASCADE). With the
         default ``public`` schema (``SCHEMA is None``), drops only EnergyDB's
-        own four tables, never the shared ``public`` schema, which would take
+        own five tables, never the shared ``public`` schema, which would take
         the host application's tables with it.
         """
         self._require_root("delete")
         async with annotate_undefined_table(), self._pool.connection() as conn:
             if SCHEMA is None:
-                await conn.execute("DROP TABLE IF EXISTS series, runs, edge, node CASCADE")
+                await conn.execute("DROP TABLE IF EXISTS deleted_series, series, runs, edge, node CASCADE")
             else:
                 await conn.execute(f"DROP SCHEMA IF EXISTS {SCHEMA} CASCADE")
             await conn.commit()
@@ -1097,17 +1106,22 @@ class AsyncClient:
     # what keeps a foreign id from matching.
 
     async def delete_series_raw(self, series_ids: list[int]) -> int:
-        """Delete series declarations **and** their stored values. ClickHouse
-        goes first, so a failure there changes nothing; the PG rows follow
-        under the namespace. Returns the number of declarations deleted."""
+        """Delete series declarations, under the namespace, and note each in
+        ``deleted_series``. Returns the number of declarations deleted.
+
+        The stored values stay in ClickHouse for now. Removing them takes a
+        pass over every part of the values table per statement, minutes on a
+        large table, so it is left to a cleanup that takes many series in one
+        go (``TimeDBClient.delete_series`` with the ids waiting in
+        ``deleted_series``). Until then they are unreachable: a read resolves
+        a ``series_id`` through the declaration, and ids are not reused."""
         ids = [int(i) for i in series_ids]
         if not ids:
             return 0
-        await asyncio.to_thread(self.td.delete_series, ids)
         async with self._conn() as conn:
-            cur = await conn.execute(f"DELETE FROM {P}series WHERE series_id = ANY(%s)", (ids,))
+            count = await delete_and_note_series(conn, ids, actor=self._actor)
             await conn.commit()
-            return cur.rowcount
+            return count
 
     async def rename_series_raw(self, changes: list[tuple[int, str, str]]) -> int:
         """Set ``(data_type, name)`` per series id, all in one transaction.

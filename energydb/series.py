@@ -426,3 +426,87 @@ async def resolve_edge_series_for_read(
             "to_path": pl.Utf8,
         },
     )
+
+
+# ---- Deleted series -----------------------------------------------------------
+#
+# A delete drops the ``series`` row and notes it in ``deleted_series``; the
+# stored values are removed later, many series at a time (see
+# ``models.DeletedSeries``). Every statement here runs on the connection, and so
+# in the transaction, of the delete it belongs to.
+
+# ``(actor_type, actor_id)`` as the caller bound it on the client, or None.
+Actor = tuple[str, UUID | None] | None
+
+_DELETED_COLUMNS = "series_id, namespace, node_uuid, edge_uuid, data_type, name, retention"
+_NOTE_DELETED = f"INSERT INTO {P}deleted_series ({_DELETED_COLUMNS}, cause, actor_type, actor_id)"
+# A series_id only comes round again if the id sequence was reset (a restored
+# dump, a truncated test database). A delete must not fail on that and the id
+# needs cleaning again, so the row is refreshed instead of refused.
+_REFRESH_ON_REPEAT = """
+    ON CONFLICT (series_id) DO UPDATE SET
+        namespace = EXCLUDED.namespace, node_uuid = EXCLUDED.node_uuid, edge_uuid = EXCLUDED.edge_uuid,
+        data_type = EXCLUDED.data_type, name = EXCLUDED.name, retention = EXCLUDED.retention,
+        cause = EXCLUDED.cause, actor_type = EXCLUDED.actor_type, actor_id = EXCLUDED.actor_id,
+        deleted_at = now(), cleaned_at = NULL
+"""
+
+
+def _actor_params(actor: Actor) -> dict[str, Any]:
+    actor_type, actor_id = actor if actor is not None else (None, None)
+    return {"actor_type": actor_type, "actor_id": actor_id}
+
+
+async def delete_and_note_series(conn, series_ids: list[int], *, actor: Actor = None) -> int:
+    """Delete series declarations by id and note each in ``deleted_series``,
+    in one statement. Returns how many existed."""
+    cur = await conn.execute(
+        f"""
+        WITH gone AS (
+            DELETE FROM {P}series WHERE series_id = ANY(%(ids)s) RETURNING {_DELETED_COLUMNS}
+        )
+        {_NOTE_DELETED}
+        SELECT {_DELETED_COLUMNS}, 'series', %(actor_type)s, %(actor_id)s FROM gone
+        {_REFRESH_ON_REPEAT}
+        """,
+        {"ids": [int(i) for i in series_ids], **_actor_params(actor)},
+    )
+    return cur.rowcount
+
+
+async def note_series_of_nodes(conn, node_uuids: list[UUID], *, actor: Actor = None) -> None:
+    """Note every series that deleting these nodes cascades away: the nodes'
+    own, their descendants', and those of every edge attached to any of them.
+    Call it before the delete: afterwards the rows are gone."""
+    await conn.execute(
+        f"""
+        WITH RECURSIVE doomed AS (
+            SELECT uuid FROM {P}node WHERE uuid = ANY(%(nodes)s)
+            UNION
+            SELECT child.uuid FROM {P}node child JOIN doomed ON child.parent_uuid = doomed.uuid
+        ),
+        doomed_edges AS (
+            SELECT uuid FROM {P}edge
+            WHERE from_node_uuid IN (SELECT uuid FROM doomed) OR to_node_uuid IN (SELECT uuid FROM doomed)
+        )
+        {_NOTE_DELETED}
+        SELECT {_DELETED_COLUMNS}, 'node', %(actor_type)s, %(actor_id)s FROM {P}series
+        WHERE node_uuid IN (SELECT uuid FROM doomed) OR edge_uuid IN (SELECT uuid FROM doomed_edges)
+        {_REFRESH_ON_REPEAT}
+        """,
+        {"nodes": list(node_uuids), **_actor_params(actor)},
+    )
+
+
+async def note_series_of_edges(conn, edge_uuids: list[UUID], *, actor: Actor = None) -> None:
+    """Note the series that deleting these edges cascades away. Call it
+    before the delete."""
+    await conn.execute(
+        f"""
+        {_NOTE_DELETED}
+        SELECT {_DELETED_COLUMNS}, 'edge', %(actor_type)s, %(actor_id)s FROM {P}series
+        WHERE edge_uuid = ANY(%(edges)s)
+        {_REFRESH_ON_REPEAT}
+        """,
+        {"edges": list(edge_uuids), **_actor_params(actor)},
+    )
