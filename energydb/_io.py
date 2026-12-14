@@ -352,7 +352,12 @@ async def autocommit_read_conn(pool):
         try:
             yield conn
         finally:
-            await conn.set_autocommit(False)
+            # A connection lost while it was in use cannot be switched back,
+            # and the pool throws it away on return in any case. Trying would
+            # raise "the connection is lost" over the error that says what
+            # happened to the statement.
+            if not conn.closed:
+                await conn.set_autocommit(False)
 
 
 async def _execute_read(

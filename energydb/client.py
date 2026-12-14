@@ -150,12 +150,18 @@ class AsyncClient:
             # energydb's SQL is schema-qualified and needs no session state.
             conn.prepare_threshold = 1
 
+        # ``check``: a connection is tried (one empty statement) as it is
+        # handed out, and replaced when it no longer answers. The server, or
+        # whatever sits between us and it, closes connections on its own
+        # schedule; without the check the first statement of some request
+        # finds that out and fails.
         self._pool = AsyncConnectionPool(
             conninfo=conninfo,
             min_size=1,
             max_size=10,
             open=False,
             configure=_configure,
+            check=AsyncConnectionPool.check_connection,
         )
         self.td = TimeDBClient(ch_url=ch_url)
         # Once set, the session uses the sequential resolve without retrying the
