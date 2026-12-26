@@ -51,7 +51,7 @@ def edb():
     import energydb as edb_mod
 
     asset = edb_mod.wind.WindTurbine(name="asset_a", capacity=1.0)
-    root = edb_mod.Portfolio(name="root", members=[asset])
+    root = edb_mod.Collection(name="root", members=[asset])
     client.register_tree(root)
     yield client
     client.delete()

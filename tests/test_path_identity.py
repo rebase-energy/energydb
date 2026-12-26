@@ -57,7 +57,7 @@ def _hours(n: int) -> list[datetime]:
 
 def test_duplicate_names_under_different_parents_resolve_independently(client):
     """Two `T01` turbines under different sites are distinct nodes."""
-    tree = edb.Portfolio(
+    tree = edb.Collection(
         name="MyP",
         members=[
             edb.Site(
@@ -85,7 +85,7 @@ def test_duplicate_names_under_different_parents_resolve_independently(client):
 
 
 def test_names_with_dots_and_unicode(client):
-    tree = edb.Portfolio(
+    tree = edb.Collection(
         name="P",
         members=[
             edb.Site(name="N.O.R.D"),
@@ -106,7 +106,7 @@ def test_names_with_dots_and_unicode(client):
 def test_edge_addressed_by_uuid_or_triple(client):
     bus_a = edb.grid.JunctionPoint(name="BusA")
     bus_b = edb.grid.JunctionPoint(name="BusB")
-    client.register_tree(edb.Portfolio(name="Grid", members=[bus_a, bus_b]))
+    client.register_tree(edb.Collection(name="Grid", members=[bus_a, bus_b]))
 
     line = edb.grid.Line(name="Cable-1", capacity=500, from_element=Reference(bus_a), to_element=Reference(bus_b))
     edge_uuid = client.create_edge(line)
@@ -124,7 +124,7 @@ def test_edge_addressed_by_uuid_or_triple(client):
 def test_two_edges_of_different_types_between_same_endpoints(client):
     bus_a = edb.grid.JunctionPoint(name="BusA")
     bus_b = edb.grid.JunctionPoint(name="BusB")
-    client.register_tree(edb.Portfolio(name="Grid", members=[bus_a, bus_b]))
+    client.register_tree(edb.Collection(name="Grid", members=[bus_a, bus_b]))
 
     line = edb.grid.Line(name="Cable", capacity=500, from_element=Reference(bus_a), to_element=Reference(bus_b))
     pipe = edb.grid.Pipe(
@@ -144,7 +144,7 @@ def test_two_edges_of_different_types_between_same_endpoints(client):
 
 def test_move_to_preserves_uuid_and_series(client):
     turbine = edb.wind.WindTurbine(name="T01", capacity=3.5)
-    tree = edb.Portfolio(
+    tree = edb.Collection(
         name="P",
         members=[
             edb.Site(name="OldSite", members=[turbine]),
@@ -181,7 +181,7 @@ def test_move_to_preserves_uuid_and_series(client):
 
 
 def test_move_to_collision_raises(client):
-    tree = edb.Portfolio(
+    tree = edb.Collection(
         name="P",
         members=[
             edb.Site(name="A", members=[edb.wind.WindTurbine(name="T01", capacity=3.5)]),
@@ -198,7 +198,7 @@ def test_move_to_collision_raises(client):
 
 def test_move_to_self_rejected(client):
     """Moving a node into itself must raise; that would orphan it from the tree."""
-    client.register_tree(edb.Portfolio(name="P", members=[edb.Site(name="S")]))
+    client.register_tree(edb.Collection(name="P", members=[edb.Site(name="S")]))
     with pytest.raises(ValueError, match="into itself"):
         client.get_node("P", "S").move_to(client.get_node("P", "S"))
 
@@ -207,7 +207,7 @@ def test_move_to_descendant_rejected(client):
     """Moving a node into one of its descendants must raise; that would create a
     cycle in the parent chain."""
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="P",
             members=[edb.Site(name="S", members=[edb.wind.WindTurbine(name="T", capacity=3.5)])],
         )
@@ -224,7 +224,7 @@ def test_move_to_descendant_rejected(client):
 def test_same_name_different_type_rejected_under_one_parent(client):
     import psycopg
 
-    client.register_tree(edb.Portfolio(name="P"))
+    client.register_tree(edb.Collection(name="P"))
     client.register_tree(edb.wind.WindTurbine(name="X", capacity=3.5), under=("P",))
 
     # Same name + different type under the same parent → rejected by the
@@ -241,7 +241,7 @@ def test_same_name_different_type_rejected_under_one_parent(client):
 
 def test_slash_string_resolves_same_as_variadic(client):
     """``get_node("P/Site/T01")`` ≡ ``get_node("P","Site","T01")`` ≡ tuple form."""
-    tree = edb.Portfolio(
+    tree = edb.Collection(
         name="P",
         members=[edb.Site(name="Site", members=[edb.wind.WindTurbine(name="T01", capacity=3.5)])],
     )
@@ -256,7 +256,7 @@ def test_slash_string_resolves_same_as_variadic(client):
 def test_slash_string_mixed_with_variadic(client):
     """``get_node("P/Site", "T01")`` flattens consistently."""
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="P",
             members=[edb.Site(name="Site", members=[edb.wind.WindTurbine(name="T01", capacity=3.5)])],
         )
@@ -267,7 +267,7 @@ def test_slash_string_mixed_with_variadic(client):
 def test_slash_string_in_tuple_also_splits(client):
     """String elements inside a tuple are split on ``/`` for consistency."""
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="P",
             members=[edb.Site(name="Site", members=[edb.wind.WindTurbine(name="T01", capacity=3.5)])],
         )
@@ -277,7 +277,7 @@ def test_slash_string_in_tuple_also_splits(client):
 
 def test_slash_string_register_tree_under(client):
     """``register_tree(..., under="P/Site")`` accepts the canonical form."""
-    client.register_tree(edb.Portfolio(name="P", members=[edb.Site(name="Site")]))
+    client.register_tree(edb.Collection(name="P", members=[edb.Site(name="Site")]))
     client.register_tree(
         edb.wind.WindTurbine(name="T01", capacity=3.5),
         under="P/Site",
@@ -288,7 +288,7 @@ def test_slash_string_register_tree_under(client):
 def test_slash_string_query_nodes_within(client):
     """``query_nodes(within="P/Site")`` resolves the subtree by string path."""
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="P",
             members=[edb.Site(name="Site", members=[edb.wind.WindTurbine(name="T01", capacity=3.5)])],
         )
@@ -302,7 +302,7 @@ def test_slash_string_get_edge(client):
     """``get_edge("P/BusA", "P/BusB", type=...)`` accepts string endpoints."""
     bus_a = edb.grid.JunctionPoint(name="BusA")
     bus_b = edb.grid.JunctionPoint(name="BusB")
-    client.register_tree(edb.Portfolio(name="P", members=[bus_a, bus_b]))
+    client.register_tree(edb.Collection(name="P", members=[bus_a, bus_b]))
     line = edb.grid.Line(name="Cable", capacity=500, from_element=Reference(bus_a), to_element=Reference(bus_b))
     edge_uuid = client.create_edge(line)
     assert client.get_edge("P/BusA", "P/BusB", type="Line").get().id == edge_uuid
@@ -312,7 +312,7 @@ def test_slash_string_move_to_target(client):
     """``move_to("P/NewSite")`` accepts the canonical string form."""
     turbine = edb.wind.WindTurbine(name="T01", capacity=3.5)
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="P",
             members=[edb.Site(name="OldSite", members=[turbine]), edb.Site(name="NewSite")],
         )
@@ -324,6 +324,6 @@ def test_slash_string_move_to_target(client):
 @pytest.mark.parametrize("bad_path", ["", "/P", "P/", "P//Site"])
 def test_malformed_slash_string_raises(client, bad_path):
     """Empty, leading, trailing, or doubled ``/`` raises with a clear message."""
-    client.register_tree(edb.Portfolio(name="P"))
+    client.register_tree(edb.Collection(name="P"))
     with pytest.raises(ValueError):
         client.get_node(bad_path)

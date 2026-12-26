@@ -163,7 +163,7 @@ def test_the_bootstrap_flow_still_works(unprovisioned):
     round-trip): ``open()`` → ``create()`` on a fresh schema must not trip over a
     new startup check, and the annotation must not fire once provisioned."""
     unprovisioned.create()
-    unprovisioned.register_tree(edb.Portfolio(name="P", members=[edb.wind.WindTurbine(name="T1", capacity=3.0)]))
+    unprovisioned.register_tree(edb.Collection(name="P", members=[edb.wind.WindTurbine(name="T1", capacity=3.0)]))
     unprovisioned.get_node("P", "T1").register_series(
         name="power", canonical_unit="MW", data_type="actual", timeseries_type="FLAT", retention="forever"
     )

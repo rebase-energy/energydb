@@ -63,7 +63,7 @@ def _fetch_row(name: str) -> tuple[str, str, object]:
 
 
 def test_create_node_sets_path(client):
-    tree = edb.Portfolio(
+    tree = edb.Collection(
         name="A",
         members=[edb.Site(name="B", members=[edb.wind.WindTurbine(name="C", capacity=3.5)])],
     )
@@ -81,7 +81,7 @@ def test_create_node_sets_path(client):
 
 def test_rename_leaf_does_not_touch_others(client):
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="A",
             members=[edb.Site(name="B", members=[edb.wind.WindTurbine(name="C", capacity=3.5)])],
         )
@@ -102,7 +102,7 @@ def test_rename_leaf_does_not_touch_others(client):
 
 def test_rename_internal_updates_descendants(client):
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="A",
             members=[edb.Site(name="B", members=[edb.wind.WindTurbine(name="C", capacity=3.5)])],
         )
@@ -116,7 +116,7 @@ def test_rename_internal_updates_descendants(client):
 
 def test_rename_collision_rolls_back(client):
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="A",
             members=[
                 edb.Site(name="B", members=[edb.wind.WindTurbine(name="X", capacity=3.5)]),
@@ -133,7 +133,7 @@ def test_rename_collision_rolls_back(client):
 
 def test_rename_root_updates_descendants(client):
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="A",
             members=[edb.Site(name="B", members=[edb.wind.WindTurbine(name="C", capacity=3.5)])],
         )
@@ -152,12 +152,12 @@ def test_rename_root_updates_descendants(client):
 
 def test_move_subtree_rewrites_paths(client):
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="A",
             members=[edb.Site(name="X", members=[edb.wind.WindTurbine(name="Y", capacity=3.5)])],
         )
     )
-    client.register_tree(edb.Portfolio(name="B"))
+    client.register_tree(edb.Collection(name="B"))
 
     client.get_node("A", "X").move_to(client.get_node("B"))
 
@@ -168,13 +168,13 @@ def test_move_subtree_rewrites_paths(client):
 
 def test_move_with_descendant_collision_rolls_back(client):
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="A",
             members=[edb.Site(name="X", members=[edb.wind.WindTurbine(name="Y", capacity=3.5)])],
         )
     )
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="B",
             members=[edb.Site(name="X", members=[edb.wind.WindTurbine(name="Y", capacity=4.0)])],
         )
@@ -188,7 +188,7 @@ def test_move_with_descendant_collision_rolls_back(client):
 
 def test_move_into_descendant_rejects(client):
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="A",
             members=[edb.Site(name="X", members=[edb.wind.WindTurbine(name="Y", capacity=3.5)])],
         )
@@ -204,7 +204,7 @@ def test_move_into_descendant_rejects(client):
 
 def test_delete_cascades(client):
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="A",
             members=[edb.Site(name="B", members=[edb.wind.WindTurbine(name="C", capacity=3.5)])],
         )

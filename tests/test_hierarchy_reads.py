@@ -46,7 +46,7 @@ def client():
 @pytest.fixture
 def populated(client):
     """P → S → (T1, T2) plus grid nodes with an edge, series on T1."""
-    tree = edb.Portfolio(
+    tree = edb.Collection(
         name="P",
         members=[
             edb.Site(
@@ -65,7 +65,7 @@ def populated(client):
     client.register_tree(tree)
     bus_a = edb.grid.JunctionPoint(name="BusA")
     bus_b = edb.grid.JunctionPoint(name="BusB")
-    client.register_tree(edb.Portfolio(name="Grid", members=[bus_a, bus_b]))
+    client.register_tree(edb.Collection(name="Grid", members=[bus_a, bus_b]))
     line = edb.grid.Line(name="L1", capacity=500, from_element=Reference(bus_a), to_element=Reference(bus_b))
     client.create_edge(line)
     return client, tree, (bus_a, bus_b, line)

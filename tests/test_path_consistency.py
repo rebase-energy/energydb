@@ -126,7 +126,7 @@ def _site_with_leaves(name: str, leaves: list[str]) -> Any:
 def test_rename_does_not_affect_prefix_sibling(client):
     """Rename ``A`` → ``Z`` must not touch sibling ``AB`` (``A`` is a prefix of ``AB``)."""
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="P",
             members=[
                 edb.Site(name="A"),
@@ -153,7 +153,7 @@ def test_rename_does_not_affect_prefix_sibling(client):
 def test_rename_does_not_affect_prefix_descendants(client):
     """Rename ``A`` must rewrite ``A/X`` but leave ``AB/X`` untouched."""
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="P",
             members=[
                 _site_with_leaves("A", ["X"]),
@@ -176,7 +176,7 @@ def test_rename_does_not_affect_prefix_descendants(client):
 def test_move_does_not_affect_prefix_sibling(client):
     """Moving ``A`` to a new parent must not perturb its prefix sibling ``AB``."""
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="P",
             members=[
                 _site_with_leaves("A", ["X"]),
@@ -203,7 +203,7 @@ def test_move_does_not_affect_prefix_sibling(client):
 def test_rename_into_prefix_sibling_collides_and_rolls_back(client):
     """Renaming ``A`` → ``AB`` when ``AB`` exists as a sibling must roll back atomically."""
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="P",
             members=[
                 _site_with_leaves("A", ["X"]),
@@ -226,7 +226,7 @@ def test_deep_prefix_rename_only_touches_intended_subtree(client):
     remain byte-identical.
     """
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="A",
             members=[
                 edb.Site(
@@ -270,7 +270,7 @@ def _chain(depth: int) -> Any:
     node: Any = leaf
     for i in range(depth - 2, 0, -1):
         node = edb.Site(name=f"L{i}", members=[node])
-    return edb.Portfolio(name="L0", members=[node])
+    return edb.Collection(name="L0", members=[node])
 
 
 def test_deep_tree_create_sets_full_path(client):
@@ -302,7 +302,7 @@ def test_deep_tree_move_mid_propagates_new_prefix(client):
     """Move the mid-level subtree of one 6-deep chain under a second 6-deep chain."""
     client.register_tree(_chain(6))
     # Second tree with disjoint names so the move can't collide.
-    other = edb.Portfolio(
+    other = edb.Collection(
         name="X0",
         members=[edb.Site(name="X1", members=[edb.Site(name="X2")])],
     )
@@ -326,7 +326,7 @@ def test_deep_tree_move_mid_propagates_new_prefix(client):
 
 def _two_parallel_trees(client) -> None:
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="P1",
             members=[
                 _site_with_leaves("S", ["T1", "T2"]),
@@ -335,7 +335,7 @@ def _two_parallel_trees(client) -> None:
         )
     )
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="P2",
             members=[
                 _site_with_leaves("S", ["T1", "T2"]),
@@ -398,7 +398,7 @@ def test_delete_subtree_leaves_other_paths_intact(client):
 def test_invariant_after_mixed_sequence_of_ops(client):
     """Insert → rename → move → add() → rename → delete → invariant still holds."""
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="P",
             members=[
                 _site_with_leaves("A", ["T1", "T2"]),
@@ -432,7 +432,7 @@ def test_invariant_after_mixed_sequence_of_ops(client):
 def test_invariant_under_rename_chain(client):
     """Renaming the same internal node several times keeps every descendant aligned."""
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="P",
             members=[_site_with_leaves("S", ["T1", "T2"])],
         )
@@ -452,7 +452,7 @@ def test_invariant_under_rename_chain(client):
 def test_invariant_under_move_back_and_forth(client):
     """Moving a subtree A → B → A leaves paths consistent with the original layout."""
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="P",
             members=[
                 _site_with_leaves("Home", ["T1"]),
@@ -476,7 +476,7 @@ def test_invariant_under_move_back_and_forth(client):
 def test_rename_visible_within_txn_before_commit(client):
     """Mid-transaction reads see the txn's own ``path`` rewrites."""
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="P",
             members=[_site_with_leaves("S", ["T1"])],
         )
@@ -498,7 +498,7 @@ def test_rename_visible_within_txn_before_commit(client):
 def test_rename_rolled_back_on_exception_restores_paths(client):
     """Rename inside a txn that exits via exception is rolled back, paths revert."""
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="P",
             members=[_site_with_leaves("S", ["T1", "T2"])],
         )
@@ -521,7 +521,7 @@ def test_rename_rolled_back_on_exception_restores_paths(client):
 def test_move_inside_txn_committed_atomically(client):
     """``move_to`` inside a transaction commits atomically and leaves the invariant intact."""
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="P",
             members=[
                 _site_with_leaves("A", ["T1", "T2"]),
@@ -546,7 +546,7 @@ def test_rename_then_add_child_inside_txn_uses_new_parent_path(client):
     """``add()`` inside a txn following a ``rename`` materializes the child's
     path against the *renamed* parent, proves the create_node SELECT sees
     the txn's own write."""
-    client.register_tree(edb.Portfolio(name="P", members=[edb.Site(name="S")]))
+    client.register_tree(edb.Collection(name="P", members=[edb.Site(name="S")]))
     with client.transaction() as txn:
         txn.get_node("P", "S").rename("S2")
         txn.get_node("P", "S2").add(edb.wind.WindTurbine(name="Tnew", capacity=4.0))

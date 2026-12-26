@@ -188,7 +188,7 @@ class TestRegisterTree:
         conn = _make_conn()
         client._pool = _async_pool(conn)
 
-        portfolio = edb.Portfolio(name="P")
+        portfolio = edb.Collection(name="P")
         s1 = edb.Site(name="S1")
         t1 = edb.wind.WindTurbine(name="T1", capacity=3.5)
         t2 = edb.wind.WindTurbine(name="T2", capacity=3.5)
@@ -228,8 +228,11 @@ class TestRegisterTree:
         asyncio.run(client.register_tree(tree))
         client.td.write.assert_not_called()
         series = _batches(conn)["series"]
-        # (node_uuid, edge_uuid, data_type, name, canonical_unit, timeseries_type, retention, description)
-        assert series == [(tree.id, None, "actual", "power", "MW", "FLAT", "forever", None)]
+        # (node_uuid, edge_uuid, data_type, name, canonical_unit, timeseries_type, retention, description, tags)
+        assert len(series) == 1
+        *columns, tags = series[0]
+        assert columns == [tree.id, None, "actual", "power", "MW", "FLAT", "forever", None]
+        assert tags.obj == {}
 
     def test_inline_data_rejected(self, monkeypatch):
         """register_tree raises if any TimeSeries has non-empty data; nothing is inserted."""
@@ -293,7 +296,7 @@ class TestTwoPassWalk:
         bus_a = edb.grid.JunctionPoint(name="BusA")
         bus_b = edb.grid.JunctionPoint(name="BusB")
         line = edb.grid.Line(name="L1", capacity=500, from_element=Reference(bus_a), to_element=Reference(bus_b))
-        tree = edb.Portfolio(name="Grid", members=[bus_a, bus_b, line])
+        tree = edb.Collection(name="Grid", members=[bus_a, bus_b, line])
         asyncio.run(client.register_tree(tree))
 
         batches = _batches(conn)
@@ -386,7 +389,7 @@ def live_edb():
 def test_live_register_tree_then_write_and_read(live_edb):
     """Structure registration + manifest write + scope read round-trip."""
     base = datetime(2026, 1, 1, tzinfo=UTC)
-    tree = edb.Portfolio(
+    tree = edb.Collection(
         name="P",
         members=[
             edb.Site(
@@ -425,7 +428,7 @@ def test_live_create_edge_with_series(live_edb):
     edge, write data, read it back."""
     bus_a = edb.grid.JunctionPoint(name="BusA")
     bus_b = edb.grid.JunctionPoint(name="BusB")
-    live_edb.register_tree(edb.Portfolio(name="Grid", members=[bus_a, bus_b]))
+    live_edb.register_tree(edb.Collection(name="Grid", members=[bus_a, bus_b]))
 
     line = edb.grid.Line(name="Cable-1", capacity=500, from_element=Reference(bus_a), to_element=Reference(bus_b))
     edge_uuid = live_edb.create_edge(line)
@@ -460,7 +463,7 @@ def test_live_edge_triple_manifest_read_matches_uuid(live_edb):
     to reading it by edge_uuid, for both output modes; get_raw returns the uuid."""
     bus_a = edb.grid.JunctionPoint(name="BusA")
     bus_b = edb.grid.JunctionPoint(name="BusB")
-    live_edb.register_tree(edb.Portfolio(name="Grid", members=[bus_a, bus_b]))
+    live_edb.register_tree(edb.Collection(name="Grid", members=[bus_a, bus_b]))
     line = edb.grid.Line(name="L1", capacity=500, from_element=Reference(bus_a), to_element=Reference(bus_b))
     edge_uuid = live_edb.create_edge(line)
 
@@ -508,7 +511,7 @@ def test_live_edge_triple_manifest_read_matches_uuid(live_edb):
 @pytestmark_live
 def test_live_manifest_read(live_edb):
     base = datetime(2026, 3, 1, tzinfo=UTC)
-    tree = edb.Portfolio(
+    tree = edb.Collection(
         name="P",
         members=[
             edb.wind.WindTurbine(
@@ -552,7 +555,7 @@ def test_live_manifest_read(live_edb):
 
 @pytestmark_live
 def test_live_get_tree_with_series(live_edb):
-    tree = edb.Portfolio(
+    tree = edb.Collection(
         name="Pg",
         members=[
             edb.wind.WindTurbine(
@@ -577,7 +580,7 @@ def test_live_query_within_accepts_str_tuple_list_uuid(live_edb):
     """``within=`` should accept a bare str, tuple, list, or UUID."""
     bus_a = edb.grid.JunctionPoint(name="BusA")
     bus_b = edb.grid.JunctionPoint(name="BusB")
-    portfolio = edb.Portfolio(name="My Portfolio", members=[bus_a, bus_b])
+    portfolio = edb.Collection(name="My Portfolio", members=[bus_a, bus_b])
     portfolio_uuid = live_edb.register_tree(portfolio)
 
     line = edb.grid.Line(name="Cable-1", capacity=500, from_element=Reference(bus_a), to_element=Reference(bus_b))
@@ -609,7 +612,7 @@ def test_live_edge_triple_read_matches_uuid_read(live_edb):
     identical frame as uuid-addressed reads, and a missing edge raises."""
     bus_a = edb.grid.JunctionPoint(name="BusX")
     bus_b = edb.grid.JunctionPoint(name="BusY")
-    live_edb.register_tree(edb.Portfolio(name="Grid2", members=[bus_a, bus_b]))
+    live_edb.register_tree(edb.Collection(name="Grid2", members=[bus_a, bus_b]))
     line = edb.grid.Line(name="Cable-2", capacity=300, from_element=Reference(bus_a), to_element=Reference(bus_b))
     edge_uuid = live_edb.create_edge(line)
 

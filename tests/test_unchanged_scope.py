@@ -93,7 +93,7 @@ def mixed_client():
     client = Client()
     client.delete()
     client.create()
-    client.register_tree(edb.Portfolio(name="P", members=[edb.wind.WindTurbine(name="T1", capacity=3.0)]))
+    client.register_tree(edb.Collection(name="P", members=[edb.wind.WindTurbine(name="T1", capacity=3.0)]))
     node = client.get_node("P", "T1")
     node.register_series(
         name="power", canonical_unit="MW", data_type="actual", timeseries_type="FLAT", retention="forever"

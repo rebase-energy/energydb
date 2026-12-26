@@ -27,7 +27,7 @@ def populated():
     c = Client()
     c.delete()
     c.create()
-    tree = edb.Portfolio(
+    tree = edb.Collection(
         name="P",
         members=[edb.Site(name="S", members=[edb.wind.WindTurbine(name="T1", capacity=3.5)])],
     )

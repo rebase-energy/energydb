@@ -968,7 +968,7 @@ class AsyncClient:
         makes a collection ETag a single query.
         """
         if group_by_type and group_by_data_field is not None:
-            raise ValueError("group_by_type and group_by_data_field are exclusive")
+            raise ValidationError("group_by_type and group_by_data_field are exclusive")
         conditions: list[str] = []
         where_params: list[Any] = []
         if self._namespace is not None:

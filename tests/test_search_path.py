@@ -220,7 +220,7 @@ def test_a_hostile_search_path_changes_nothing(hostile_search_path):
 
         bus_a, bus_b = edb.grid.JunctionPoint(name="BusA"), edb.grid.JunctionPoint(name="BusB")
         turbine = edb.wind.WindTurbine(name="T1", capacity=3.0)
-        c.register_tree(edb.Portfolio(name="P", members=[turbine, bus_a, bus_b]))
+        c.register_tree(edb.Collection(name="P", members=[turbine, bus_a, bus_b]))
 
         # Path resolution, subtree navigation, and the raw-node read.
         assert c.get_node("P", "T1").path() == ("P", "T1")
@@ -268,7 +268,7 @@ def test_the_full_cycle_still_works():
     try:
         c.delete()
         c.create()
-        c.register_tree(edb.Portfolio(name="P", members=[edb.wind.WindTurbine(name="T1", capacity=3.0)]))
+        c.register_tree(edb.Collection(name="P", members=[edb.wind.WindTurbine(name="T1", capacity=3.0)]))
         c.get_node("P", "T1").register_series(
             name="power", canonical_unit="MW", data_type="actual", timeseries_type="FLAT", retention="forever"
         )

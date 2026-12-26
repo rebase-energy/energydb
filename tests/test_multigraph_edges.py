@@ -64,7 +64,7 @@ def corridor(client):
     """Two buses and six parallel ``Line`` circuits between them."""
     bus_a = edb.grid.JunctionPoint(name="NO2-420")
     bus_b = edb.grid.JunctionPoint(name="NO1-420")
-    client.register_tree(edb.Portfolio(name="Grid", members=[bus_a, bus_b]))
+    client.register_tree(edb.Collection(name="Grid", members=[bus_a, bus_b]))
     uuids = {}
     for i, circuit in enumerate(CIRCUITS):
         uuids[circuit] = client.create_edge(
@@ -125,7 +125,7 @@ def test_two_unnamed_edges_are_still_rejected(client):
     """
     bus_a = edb.grid.JunctionPoint(name="BusA")
     bus_b = edb.grid.JunctionPoint(name="BusB")
-    client.register_tree(edb.Portfolio(name="Grid", members=[bus_a, bus_b]))
+    client.register_tree(edb.Collection(name="Grid", members=[bus_a, bus_b]))
 
     client.create_edge(edm.Edge(from_element=Reference(bus_a), to_element=Reference(bus_b)))
     with pytest.raises(AlreadyExistsError, match="distinct"):
@@ -157,7 +157,7 @@ def test_same_quadruple_in_two_namespaces_coexists(client):
         view = client.namespace(ns)
         bus_a = edb.grid.JunctionPoint(name="BusA")
         bus_b = edb.grid.JunctionPoint(name="BusB")
-        view.register_tree(edb.Portfolio(name="Grid", members=[bus_a, bus_b]))
+        view.register_tree(edb.Collection(name="Grid", members=[bus_a, bus_b]))
         view.create_edge(
             edb.grid.Line(name="circuit-1", capacity=400, from_element=Reference(bus_a), to_element=Reference(bus_b))
         )
@@ -178,7 +178,7 @@ def test_unique_triple_still_resolves(client):
     """The pre-multigraph corpus is untouched: one edge on a triple resolves."""
     bus_a = edb.grid.JunctionPoint(name="BusA")
     bus_b = edb.grid.JunctionPoint(name="BusB")
-    client.register_tree(edb.Portfolio(name="Grid", members=[bus_a, bus_b]))
+    client.register_tree(edb.Collection(name="Grid", members=[bus_a, bus_b]))
     edge_uuid = client.create_edge(
         edb.grid.Line(name="only", capacity=400, from_element=Reference(bus_a), to_element=Reference(bus_b))
     )
@@ -512,7 +512,7 @@ def test_rename_to_a_free_name_succeeds(client, corridor):
 def test_move_to_onto_an_occupied_quadruple_raises(client, corridor):
     """A third bus with a same-named circuit; moving onto it collides."""
     bus_c = edb.grid.JunctionPoint(name="NO3-420")
-    client.register_tree(edb.Portfolio(name="Grid2", members=[bus_c]))
+    client.register_tree(edb.Collection(name="Grid2", members=[bus_c]))
     bus_a = client.get_node("Grid", "NO2-420").get_raw()
     client.create_edge(
         edb.grid.Line(
@@ -562,7 +562,7 @@ def test_register_tree_loads_parallel_circuits(client):
         for p in range(pairs)
         for c in range(circuits_per_pair)
     ]
-    client.register_tree(edb.Portfolio(name="Net", members=[*buses, *lines]))
+    client.register_tree(edb.Collection(name="Net", members=[*buses, *lines]))
 
     assert len(client.query_edges(type="Line")) == pairs * circuits_per_pair
     # Spot-check that both circuits of one pair are addressable.
@@ -574,7 +574,7 @@ def test_register_tree_loads_parallel_circuits(client):
 def test_register_tree_rejects_a_duplicate_quadruple_in_one_payload(client):
     bus_a = edb.grid.JunctionPoint(name="BusA")
     bus_b = edb.grid.JunctionPoint(name="BusB")
-    tree = edb.Portfolio(
+    tree = edb.Collection(
         name="Net",
         members=[
             bus_a,

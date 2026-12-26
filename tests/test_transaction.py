@@ -33,7 +33,7 @@ def populated():
     c = Client()
     c.delete()
     c.create()
-    tree = edb.Portfolio(
+    tree = edb.Collection(
         name="P",
         members=[
             edb.Site(

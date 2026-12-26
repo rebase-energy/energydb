@@ -259,7 +259,7 @@ def test_partial_edge_triple_raises_manifest_error():
 
 def test_duplicate_uuid_in_tree_raises_already_exists():
     turbine = edb.wind.WindTurbine(name="T1", capacity=1.0)
-    tree = edb.Portfolio(name="P", members=[turbine, turbine])
+    tree = edb.Collection(name="P", members=[turbine, turbine])
     with pytest.raises(AlreadyExistsError, match="Duplicate UUID"):
         _collect_target_state(tree, None)
 
@@ -328,7 +328,7 @@ def populated():
     client = edb.Client()
     client.delete()
     client.create()
-    tree = edb.Portfolio(
+    tree = edb.Collection(
         name="P",
         members=[
             edb.Site(

@@ -40,7 +40,7 @@ def client():
 
 
 def test_register_creates_tree(client):
-    tree = edb.Portfolio(
+    tree = edb.Collection(
         name="P",
         members=[edb.Site(name="S", members=[edb.wind.WindTurbine(name="T", capacity=3.5)])],
     )
@@ -53,7 +53,7 @@ def test_register_creates_tree(client):
 
 def test_register_existing_uuid_raises(client):
     """Re-registering the same tree should raise: register_tree is create-only."""
-    tree = edb.Portfolio(
+    tree = edb.Collection(
         name="P",
         members=[edb.Site(name="S", members=[edb.wind.WindTurbine(name="T", capacity=3.5)])],
     )
@@ -65,11 +65,11 @@ def test_register_existing_uuid_raises(client):
 def test_register_partial_overlap_raises(client):
     """If even one UUID in the payload already exists, the whole call fails."""
     site = edb.Site(name="S", members=[edb.wind.WindTurbine(name="T", capacity=3.5)])
-    tree = edb.Portfolio(name="P", members=[site])
+    tree = edb.Collection(name="P", members=[site])
     client.register_tree(tree)
 
     # New portfolio that reuses the existing site's uuid.
-    new_tree = edb.Portfolio(
+    new_tree = edb.Collection(
         name="P2",
         members=[edb.Site(id=site.id, name="S", members=[edb.wind.WindTurbine(name="T2", capacity=4.0)])],
     )
@@ -79,7 +79,7 @@ def test_register_partial_overlap_raises(client):
 
 def test_register_new_subtree_under_existing_parent(client):
     """Registering a fresh subtree under an existing parent is fine."""
-    tree = edb.Portfolio(name="P", members=[edb.Site(name="A")])
+    tree = edb.Collection(name="P", members=[edb.Site(name="A")])
     client.register_tree(tree)
 
     new_subtree = edb.Site(name="B", members=[edb.wind.WindTurbine(name="T", capacity=3.5)])
@@ -96,7 +96,7 @@ def test_register_new_subtree_under_existing_parent(client):
 
 
 def test_dry_run_returns_diff_and_writes_nothing(client):
-    tree = edb.Portfolio(
+    tree = edb.Collection(
         name="P",
         members=[edb.Site(name="S", members=[edb.wind.WindTurbine(name="T", capacity=3.5)])],
     )
@@ -118,7 +118,7 @@ def test_cross_tree_edge_rejected(client):
     """An edge whose endpoint UUID is not in the tree raises."""
     bus_a = edb.grid.JunctionPoint(name="BusA")
     bus_b = edb.grid.JunctionPoint(name="BusB")
-    bad = edb.Portfolio(
+    bad = edb.Collection(
         name="Bad",
         members=[
             bus_a,
@@ -138,9 +138,9 @@ def test_cross_tree_edge_rejected(client):
 def test_type_change_rejected_via_create_only(client):
     """Same uuid, different type → caught by the create-only guard first."""
     turbine = edb.wind.WindTurbine(name="X", capacity=3.5)
-    client.register_tree(edb.Portfolio(name="P", members=[turbine]))
+    client.register_tree(edb.Collection(name="P", members=[turbine]))
 
     battery = edb.battery.Battery(id=turbine.id, name="X", storage_capacity=10)
-    bad = edb.Portfolio(name="P2", members=[battery])
+    bad = edb.Collection(name="P2", members=[battery])
     with pytest.raises(ValueError, match="create-only"):
         client.register_tree(bad)

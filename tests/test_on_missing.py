@@ -346,7 +346,7 @@ def client():
     c.delete()
     c.create()
     c.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="P",
             members=[edb.wind.WindTurbine(name=n, capacity=3.0) for n in ("T1", "T2", "T3")],
         )

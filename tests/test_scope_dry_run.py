@@ -34,7 +34,7 @@ def client():
 
 @pytest.fixture
 def populated(client):
-    tree = edb.Portfolio(
+    tree = edb.Collection(
         name="P",
         members=[
             edb.Site(
@@ -146,7 +146,7 @@ def populated_with_edge(client):
     bus_a = edb.grid.JunctionPoint(name="BusA")
     bus_b = edb.grid.JunctionPoint(name="BusB")
     bus_c = edb.grid.JunctionPoint(name="BusC")
-    client.register_tree(edb.Portfolio(name="Grid", members=[bus_a, bus_b, bus_c]))
+    client.register_tree(edb.Collection(name="Grid", members=[bus_a, bus_b, bus_c]))
     line = edb.grid.Line(name="L1", capacity=500, from_element=Reference(bus_a), to_element=Reference(bus_b))
     edge_uuid = client.create_edge(line)
     return client, edge_uuid, bus_a, bus_b, bus_c

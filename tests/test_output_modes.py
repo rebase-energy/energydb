@@ -48,7 +48,7 @@ def client():
     c.create()
     # Two assets with one FLAT series each, plus one third asset that we
     # leave empty to exercise the "no CH rows" branch.
-    tree = edb.Portfolio(
+    tree = edb.Collection(
         name="P",
         members=[
             edb.wind.WindTurbine(name="T1", capacity=3.5),

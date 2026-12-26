@@ -58,7 +58,7 @@ def tree(client):
     ``X``). All seven LIKE-on-path sites must distinguish the two subtrees.
     """
     client.register_tree(
-        edb.Portfolio(
+        edb.Collection(
             name="root",
             members=[
                 edb.Site(
@@ -179,7 +179,7 @@ def test_rename_does_not_corrupt_lex_alias_subtree(tree):
 
 
 def test_move_does_not_corrupt_lex_alias_subtree(tree):
-    tree.register_tree(edb.Portfolio(name="other_root"))
+    tree.register_tree(edb.Collection(name="other_root"))
 
     before = _fetch_paths()
     sitexa_before = {k: v for k, v in before.items() if k in ("SiteXA", "T03", "T04")}

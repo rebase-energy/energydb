@@ -45,13 +45,13 @@ def client():
 
 
 def test_register_tree_rejects_slash_in_node_name(client):
-    tree = edb.Portfolio(name="P", members=[edb.Site(name="A/B")])
+    tree = edb.Collection(name="P", members=[edb.Site(name="A/B")])
     with pytest.raises(ValueError, match="/"):
         client.register_tree(tree)
 
 
 def test_register_tree_rejects_slash_in_root_name(client):
-    tree = edb.Portfolio(name="P/Q")
+    tree = edb.Collection(name="P/Q")
     with pytest.raises(ValueError, match="/"):
         client.register_tree(tree)
 
@@ -75,7 +75,7 @@ def test_validate_name_direct():
 def test_register_tree_rejects_deeply_nested_slash(client):
     """Bad name anywhere in the tree raises; the transaction rolls back."""
     bad = edb.wind.WindTurbine(name="T1/T2", capacity=3.5)
-    tree = edb.Portfolio(name="P", members=[edb.Site(name="S", members=[bad])])
+    tree = edb.Collection(name="P", members=[edb.Site(name="S", members=[bad])])
     with pytest.raises(ValueError, match="/"):
         client.register_tree(tree)
     # Confirm nothing was committed by attempting to fetch; should raise.
@@ -89,7 +89,7 @@ def test_register_tree_rejects_deeply_nested_slash(client):
 
 
 def test_register_series_rejects_slash_in_name(client):
-    tree = edb.Portfolio(name="P", members=[edb.Site(name="S")])
+    tree = edb.Collection(name="P", members=[edb.Site(name="S")])
     client.register_tree(tree)
     with pytest.raises(ValueError, match="/"):
         client.get_node("P", "S").register_series(
@@ -101,7 +101,7 @@ def test_register_series_rejects_slash_in_name(client):
 
 
 def test_register_series_rejects_empty_name(client):
-    tree = edb.Portfolio(name="P", members=[edb.Site(name="S")])
+    tree = edb.Collection(name="P", members=[edb.Site(name="S")])
     client.register_tree(tree)
     with pytest.raises(ValueError, match="non-empty"):
         client.get_node("P", "S").register_series(
@@ -120,7 +120,7 @@ def test_register_series_rejects_empty_name(client):
 def test_create_edge_rejects_slash_in_name(client):
     a = edb.Site(name="A")
     b = edb.Site(name="B")
-    client.register_tree(edb.Portfolio(name="P", members=[a, b]))
+    client.register_tree(edb.Collection(name="P", members=[a, b]))
 
     edge = edm.Edge(
         name="bad/edge",
@@ -134,7 +134,7 @@ def test_create_edge_rejects_slash_in_name(client):
 def test_create_edge_allows_null_name(client):
     a = edb.Site(name="A")
     b = edb.Site(name="B")
-    client.register_tree(edb.Portfolio(name="P", members=[a, b]))
+    client.register_tree(edb.Collection(name="P", members=[a, b]))
 
     edge = edm.Edge(
         from_element=Reference(a),
@@ -173,7 +173,7 @@ def test_pg_check_rejects_empty_node_name(client):
 
 
 def test_pg_check_rejects_slash_in_series_name(client):
-    tree = edb.Portfolio(name="P", members=[edb.Site(name="S")])
+    tree = edb.Collection(name="P", members=[edb.Site(name="S")])
     client.register_tree(tree)
     site_uuid = client.query_nodes(name="S")[0].id
 
@@ -192,7 +192,7 @@ def test_pg_check_rejects_slash_in_series_name(client):
 def test_pg_check_rejects_slash_in_edge_name(client):
     a = edb.Site(name="A")
     b = edb.Site(name="B")
-    client.register_tree(edb.Portfolio(name="P", members=[a, b]))
+    client.register_tree(edb.Collection(name="P", members=[a, b]))
 
     with psycopg.connect(_raw_dsn()) as conn, pytest.raises(psycopg.errors.CheckViolation):
         conn.execute(
@@ -208,7 +208,7 @@ def test_pg_check_rejects_slash_in_edge_name(client):
 def test_pg_check_allows_null_edge_name(client):
     a = edb.Site(name="A")
     b = edb.Site(name="B")
-    client.register_tree(edb.Portfolio(name="P", members=[a, b]))
+    client.register_tree(edb.Collection(name="P", members=[a, b]))
 
     # NULL name should be accepted at the PG level (CHECK is guarded by NULL).
     with psycopg.connect(_raw_dsn()) as conn:

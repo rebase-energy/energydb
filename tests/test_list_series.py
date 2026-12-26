@@ -24,7 +24,7 @@ from energydb.errors import ValidationError
 if not (os.environ.get("TIMEDB_PG_DSN") and os.environ.get("TIMEDB_CH_URL")):
     pytest.skip("TIMEDB_PG_DSN / TIMEDB_CH_URL not set", allow_module_level=True)
 
-_EXPECTED_KEYS = {"series_id", "name", "data_type", "canonical_unit", "timeseries_type", "description"}
+_EXPECTED_KEYS = {"series_id", "name", "data_type", "canonical_unit", "timeseries_type", "description", "tags"}
 
 
 @pytest.fixture
@@ -40,7 +40,7 @@ def client():
 def test_series_id_is_the_id_register_series_returned(client):
     """The reverse lookup: register by name, get the handle back by owner. Without
     this, recovering a series_id meant raw SQL against the catalog."""
-    client.register_tree(edb.Portfolio(name="P", members=[edb.wind.WindTurbine(name="T1", capacity=3.0)]))
+    client.register_tree(edb.Collection(name="P", members=[edb.wind.WindTurbine(name="T1", capacity=3.0)]))
     node = client.get_node("P", "T1")
     sid = node.register_series(
         name="power", canonical_unit="MW", data_type="actual", timeseries_type="FLAT", retention="forever"
@@ -60,7 +60,7 @@ def test_series_id_is_the_id_register_series_returned(client):
 def test_every_row_carries_its_own_id_in_catalog_order(client):
     """Several series on one owner: each id must track its own row, not just be
     present somewhere. Ordering stays ``(data_type, name)`` as before."""
-    client.register_tree(edb.Portfolio(name="P", members=[edb.wind.WindTurbine(name="T1", capacity=3.0)]))
+    client.register_tree(edb.Collection(name="P", members=[edb.wind.WindTurbine(name="T1", capacity=3.0)]))
     node = client.get_node("P", "T1")
     ids = {
         ("actual", "power"): node.register_series(
@@ -89,7 +89,7 @@ def test_edge_owned_series_get_the_id_too(client):
     SELECT, but assert it anyway: an edge-owned series is registered through a
     different scope class."""
     bus_a, bus_b = edb.grid.JunctionPoint(name="BusA"), edb.grid.JunctionPoint(name="BusB")
-    client.register_tree(edb.Portfolio(name="Grid", members=[bus_a, bus_b]))
+    client.register_tree(edb.Collection(name="Grid", members=[bus_a, bus_b]))
     line = edb.grid.Line(name="L1", capacity=500, from_element=Reference(bus_a), to_element=Reference(bus_b))
     edge_uuid = client.create_edge(line)
     sid = client.get_edge(uuid=edge_uuid).register_series(
@@ -105,7 +105,7 @@ def test_edge_owned_series_get_the_id_too(client):
 
 
 def test_an_owner_with_no_series_lists_nothing(client):
-    client.register_tree(edb.Portfolio(name="P", members=[edb.wind.WindTurbine(name="T1", capacity=3.0)]))
+    client.register_tree(edb.Collection(name="P", members=[edb.wind.WindTurbine(name="T1", capacity=3.0)]))
 
     assert client.list_series(client.get_node("P", "T1").get_raw()["uuid"]) == []
 
