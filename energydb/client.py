@@ -67,11 +67,10 @@ from energydb._io import (
 from energydb._join import EdgeSeriesKey, SeriesKey
 from energydb._persist import (
     MEMBERSHIP_EDGE_TYPE,
-    create_edge,
     create_edge_raw,
     create_node_raw,
-    register_tree_under,
 )
+from energydb._typed import edm
 from energydb.diff import TreeDiff
 from energydb.errors import AlreadyExistsError, ConfigurationError, NodeNotFoundError, ValidationError
 from energydb.models import CREATE_SERIES_META_VIEW, SCHEMA, Base
@@ -85,7 +84,6 @@ from energydb.paths import (
     resolve_node_uuid,
 )
 from energydb.scope import EdgeScope, NodeScope, _coerce_path
-from energydb.serialization import reconstruct_edge, reconstruct_node
 from energydb.series import Actor, delete_and_note_series, validate_name
 
 logger = logging.getLogger(__name__)
@@ -553,7 +551,7 @@ class AsyncClient:
         """
         async with self._conn() as conn:
             parent_uuid = await resolve_node_uuid(conn, _coerce_path((), kwarg=under)) if under is not None else None
-            root_uuid, diff = await register_tree_under(
+            root_uuid, diff = await edm().register_tree_under(
                 conn,
                 edm_obj,
                 parent_uuid=parent_uuid,
@@ -643,7 +641,7 @@ class AsyncClient:
                     raise NodeNotFoundError(f"Node not found: {joined}", path=joined)
                 rows = [r for r in rows if r[0] is not None]  # LEFT-JOIN row when nothing matches
 
-        return [reconstruct_node({"uuid": r[0], "node_type": r[1], "name": r[2], "data": r[3]}) for r in rows]
+        return [edm().reconstruct_node({"uuid": r[0], "node_type": r[1], "name": r[2], "data": r[3]}) for r in rows]
 
     async def create_edge(self, edm_obj) -> UUID:
         """Upsert an edge between two existing nodes. Idempotent.
@@ -658,7 +656,7 @@ class AsyncClient:
         in one pass.
         """
         async with self._conn() as conn:
-            edge_uuid = await create_edge(conn, edm_obj, tree_root=None)
+            edge_uuid = await edm().create_edge(conn, edm_obj, tree_root=None)
             await conn.commit()
         return edge_uuid
 
@@ -1381,7 +1379,7 @@ class AsyncClient:
                 return []
 
         return [
-            reconstruct_edge(
+            edm().reconstruct_edge(
                 {
                     "uuid": r[0],
                     "edge_type": r[1],
@@ -1452,7 +1450,7 @@ class AsyncClient:
         for r in rows:
             node_uuid = r[0]
             parent_map[node_uuid] = r[4]
-            nodes[node_uuid] = reconstruct_node({"uuid": r[0], "node_type": r[1], "name": r[2], "data": r[3]})
+            nodes[node_uuid] = edm().reconstruct_node({"uuid": r[0], "node_type": r[1], "name": r[2], "data": r[3]})
 
         if include_series:
             for nid, dt, sname, unit, tstype, desc in series_rows:

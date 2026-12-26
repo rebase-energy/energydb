@@ -16,7 +16,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from energydb._persist import create_edge_raw, create_node_raw, register_tree_under
+from energydb._persist import create_edge_raw, create_node_raw
+from energydb._typed import edm
 from energydb.diff import EdgeChange, EdgeSnapshot, NodeChange, NodeSnapshot, TreeDiff
 from energydb.paths import resolve_node_uuid
 
@@ -123,7 +124,7 @@ class Transaction:
         from energydb.scope import _coerce_path
 
         parent_uuid = await resolve_node_uuid(self._conn, _coerce_path((), kwarg=under)) if under is not None else None
-        root_uuid, diff = await register_tree_under(
+        root_uuid, diff = await edm().register_tree_under(
             self._conn,
             edm_obj,
             parent_uuid=parent_uuid,

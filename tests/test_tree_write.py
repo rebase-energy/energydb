@@ -312,7 +312,7 @@ class TestBatchedSeriesRows:
     the DB-driven contract of ``register_series``."""
 
     def test_identical_duplicates_collapse(self):
-        from energydb._persist import _collect_series_rows
+        from energydb._edm import _collect_series_rows
 
         t = edb.wind.WindTurbine(
             name="T",
@@ -326,7 +326,7 @@ class TestBatchedSeriesRows:
         assert len(rows) == 1
 
     def test_conflicting_immutables_raise(self):
-        from energydb._persist import _collect_series_rows
+        from energydb._edm import _collect_series_rows
 
         t = edb.wind.WindTurbine(
             name="T",
@@ -340,7 +340,7 @@ class TestBatchedSeriesRows:
             _collect_series_rows({t.id: t}, {})
 
     def test_node_and_edge_owners_both_collected(self):
-        from energydb._persist import _collect_series_rows
+        from energydb._edm import _collect_series_rows
 
         t = edb.wind.WindTurbine(
             name="T",

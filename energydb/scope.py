@@ -26,7 +26,6 @@ from uuid import UUID
 
 import pandas as pd
 import polars as pl
-from energydatamodel.reference import Reference
 from psycopg.types.json import Jsonb
 from timedatamodel import TimeSeries, TimeSeriesType
 from timedb import PgEngineMeta, UnchangedScope, profiling
@@ -45,8 +44,8 @@ from energydb._persist import (
     _fetch_nodes_by_uuids,
     create_edge_raw,
     map_edge_conflict,
-    register_tree_under,
 )
+from energydb._typed import edm
 from energydb.diff import EdgeChange, EdgeSnapshot, NodeChange, TreeDiff
 from energydb.errors import (
     EdgeNotFoundError,
@@ -67,7 +66,6 @@ from energydb.paths import (
     resolve_node_uuid,
     resolve_subtree_uuids,
 )
-from energydb.serialization import reconstruct_edge, reconstruct_node
 
 if TYPE_CHECKING:
     from energydb._transaction import Transaction
@@ -959,7 +957,7 @@ class NodeScope(_BaseScope):
             ).fetchone()
             if row is None:
                 raise self._missing_error()
-            obj = reconstruct_node({"uuid": row[0], "node_type": row[1], "name": row[2], "data": row[3]})
+            obj = edm().reconstruct_node({"uuid": row[0], "node_type": row[1], "name": row[2], "data": row[3]})
             # Aggregates round-trip their membership: members come back as
             # References (resolve on demand; get_tree deep-loads if needed).
             if getattr(type(obj), "MEMBERS_ARE_EDGES", False):
@@ -970,7 +968,7 @@ class NodeScope(_BaseScope):
                         (row[0], MEMBERSHIP_EDGE_TYPE),
                     )
                 ).fetchall()
-                obj.members = [Reference(r[0]) for r in member_rows]
+                obj.members = [edm().Reference(r[0]) for r in member_rows]
         return obj
 
     async def get_raw(self) -> dict | None:
@@ -1433,7 +1431,7 @@ class NodeScope(_BaseScope):
             _dry_run_unsupported_in_txn()
         async with self._use_conn() as conn:
             parent_uuid = await self._resolve_node_uuid(conn)
-            root_uuid, diff = await register_tree_under(
+            root_uuid, diff = await edm().register_tree_under(
                 conn,
                 edm_obj,
                 parent_uuid=parent_uuid,
@@ -1674,7 +1672,7 @@ class EdgeScope(_BaseScope):
             row = await self._fetch_edge_row(conn)
             if row is None:
                 await self._edge_not_found(conn)
-        return reconstruct_edge(
+        return edm().reconstruct_edge(
             {
                 "uuid": row[0],
                 "edge_type": row[1],

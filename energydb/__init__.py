@@ -1,66 +1,73 @@
 """EnergyDB: Energy database extending TimeDB with hierarchical asset management."""
 
+from typing import TYPE_CHECKING
+
 from dotenv import load_dotenv
 
 # cwd only, no upward tree-walk. override=False so an already-set env var wins
 # over this dev fallback.
 load_dotenv(".env")
 
-from energydatamodel import (  # noqa: E402
-    Aggregate,
-    # Areas
-    Area,
-    # Semantic bases
-    Asset,
-    BiddingZone,
-    Collection,
-    ControlArea,
-    Country,
-    Edge,
-    # Core hierarchy
-    Element,
-    EnergyCommunity,
-    GridNode,
-    # Quantities
-    Kind,
-    Membership,
-    MultiSite,
-    Node,
-    NodeAsset,
-    Portfolio,
-    Quantity,
-    Reference,
-    Region,
-    Scope,
-    Sensor,
-    # Containers
-    Site,
-    SynchronousArea,
-    VirtualPowerPlant,
-    WeatherCell,
-    # Sub-namespaces
-    battery,
-    build_metric,
-    building,
-    # Vocabulary constructors
-    cross_border_flow,
-    electricity_demand,
-    electricity_demand_area,
-    electricity_supply,
-    electricity_supply_area,
-    gas_demand,
-    gas_supply,
-    grid,
-    grid_frequency,
-    heating_demand,
-    heatpump,
-    hydro,
-    solar,
-    spot_price,
-    temperature,
-    weather,
-    wind,
-)
+# The Energy Data Model's names are offered here for convenience (``edb.Portfolio``,
+# ``edb.wind.WindTurbine``) and loaded on first use (see ``__getattr__`` below):
+# importing energydb, and working with raw rows, does not import the model.
+if TYPE_CHECKING:
+    from energydatamodel import (
+        Aggregate,
+        # Areas
+        Area,
+        # Semantic bases
+        Asset,
+        BiddingZone,
+        Collection,
+        ControlArea,
+        Country,
+        Edge,
+        # Core hierarchy
+        Element,
+        EnergyCommunity,
+        GridNode,
+        # Quantities
+        Kind,
+        Membership,
+        MultiSite,
+        Node,
+        NodeAsset,
+        Portfolio,
+        Quantity,
+        Reference,
+        Region,
+        Scope,
+        Sensor,
+        # Containers
+        Site,
+        SynchronousArea,
+        VirtualPowerPlant,
+        WeatherCell,
+        # Sub-namespaces
+        battery,
+        build_metric,
+        building,
+        # Vocabulary constructors
+        cross_border_flow,
+        electricity_demand,
+        electricity_demand_area,
+        electricity_supply,
+        electricity_supply_area,
+        gas_demand,
+        gas_supply,
+        grid,
+        grid_frequency,
+        heating_demand,
+        heatpump,
+        hydro,
+        solar,
+        spot_price,
+        temperature,
+        weather,
+        wind,
+    )
+
 from timedatamodel import (  # noqa: E402
     DataShape,
     DataType,
@@ -187,3 +194,65 @@ __all__ = [
     "weather",
     "wind",
 ]
+
+_EDM_NAMES = frozenset(
+    {
+        "Aggregate",
+        "Area",
+        "Asset",
+        "battery",
+        "BiddingZone",
+        "build_metric",
+        "building",
+        "Collection",
+        "ControlArea",
+        "Country",
+        "cross_border_flow",
+        "Edge",
+        "electricity_demand",
+        "electricity_demand_area",
+        "electricity_supply",
+        "electricity_supply_area",
+        "Element",
+        "EnergyCommunity",
+        "gas_demand",
+        "gas_supply",
+        "grid",
+        "grid_frequency",
+        "GridNode",
+        "heating_demand",
+        "heatpump",
+        "hydro",
+        "Kind",
+        "Membership",
+        "MultiSite",
+        "Node",
+        "NodeAsset",
+        "Portfolio",
+        "Quantity",
+        "Reference",
+        "Region",
+        "Scope",
+        "Sensor",
+        "Site",
+        "solar",
+        "spot_price",
+        "SynchronousArea",
+        "temperature",
+        "VirtualPowerPlant",
+        "weather",
+        "WeatherCell",
+        "wind",
+    }
+)
+
+
+def __getattr__(name: str):
+    """Load an Energy Data Model name on first use (PEP 562)."""
+    if name in _EDM_NAMES:
+        import energydatamodel
+
+        value = getattr(energydatamodel, name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

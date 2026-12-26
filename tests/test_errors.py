@@ -25,8 +25,8 @@ from uuid import uuid4
 import energydb as edb
 import polars as pl
 import pytest
+from energydb._edm import _collect_target_state
 from energydb._frames import to_backend
-from energydb._persist import _collect_target_state
 from energydb._sync import _Portal
 from energydb.client import AsyncClient
 from energydb.errors import (
