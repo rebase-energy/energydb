@@ -13,7 +13,9 @@ Whoever reads that file needs to know what ``edm.WindTurbine`` is without
 running the file. This module says it: each of ``energydatamodel``'s classes
 described the way a model holds a type (its names, its fields with their
 units and quantities), read off the class itself. :func:`standard_type` is the
-catalogue ``entitydb.datamodel.load_model_source`` takes as ``standard``.
+catalogue ``entitydb.datamodel.load_model_source`` takes as ``standard``, and
+:data:`VERSIONS` what it takes as ``versions``: the release these descriptions
+are of, which the file names in its ``STANDARD``.
 
 Nothing is copied: ``energydatamodel`` stays the one place its types are
 written. A field is in the description when a model can hold its value (a
@@ -36,6 +38,8 @@ from entitydb.datamodel import _attribute, default_names, default_title
 
 # The modules a model file may import the standard types from.
 MODULES = ("energydatamodel", "energydb")
+# Which release of each the descriptions here are of: what a model file's STANDARD is checked against.
+VERSIONS = dict.fromkeys(MODULES, edm.__version__)
 
 # What every element carries as framework, not as a field of its type: a record
 # has its own id and name, its parts and its time series are declared as such.

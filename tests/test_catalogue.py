@@ -12,7 +12,8 @@ from entitydb.datamodel import DataModelError, load_model_source
 MODEL_FILE = (
     "import energydatamodel as edm\n"
     "from energydatamodel.battery import Battery as StandardBattery\n"
-    "from entitydb.datamodel import field, parts, record_type\n\n\n"
+    "from entitydb.datamodel import field, parts, record_type\n\n"
+    f'STANDARD = {{"energydatamodel": "{".".join(edm.__version__.split(".")[:2])}"}}\n\n\n'
     "@record_type\n"
     "class WindTurbine(edm.wind.WindTurbine):\n"
     "    owner_code: str | None = field()\n\n\n"
@@ -68,7 +69,9 @@ def test_the_catalogue_holds_types_a_workspace_can_have_records_of():
 
 
 def test_a_model_file_extends_standard_types_without_being_run():
-    turbine, battery, depot = load_model_source(MODEL_FILE, standard=catalogue.standard_type)
+    turbine, battery, depot = load_model_source(
+        MODEL_FILE, standard=catalogue.standard_type, versions=catalogue.VERSIONS
+    )
     assert turbine["name"] == "wind-turbines"
     assert [a["slug"] for a in turbine["attributes"]][-3:] == ["rotor_diameter", "turbine_model", "owner_code"]
     assert by_slug(turbine)["capacity"]["unit"] == "MW"
@@ -78,7 +81,7 @@ def test_a_model_file_extends_standard_types_without_being_run():
         "    owner_code: str | None = field()", '    capacity: float | None = field(unit="kW")'
     )
     with pytest.raises(DataModelError, match="it does not change the standard ones"):
-        load_model_source(changed, standard=catalogue.standard_type)
+        load_model_source(changed, standard=catalogue.standard_type, versions=catalogue.VERSIONS)
 
 
 @pytest.fixture
@@ -104,3 +107,9 @@ def test_the_same_file_run_gives_classes_the_model_accepts(registry):
     assert (turbine.name, turbine.capacity, turbine.owner_code, turbine.latitude) == ("T12", 4.2, "A-7", 57.0)
     assert turbine.id is not None  # the standard class's own identity, not a second one
     assert edm.units.measures(turbine)["capacity"].unit == "MW"
+
+
+def test_a_file_written_against_another_release_is_refused():
+    older = MODEL_FILE.replace(f'"{".".join(edm.__version__.split(".")[:2])}"', '"0.1"')
+    with pytest.raises(DataModelError, match="written against energydatamodel 0.1"):
+        load_model_source(older, standard=catalogue.standard_type, versions=catalogue.VERSIONS)
