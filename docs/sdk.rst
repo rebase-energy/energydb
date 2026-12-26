@@ -198,7 +198,7 @@ expression in Python, then persist it in one call.
                       data_type=edb.DataType.ACTUAL),
    ])
 
-   portfolio = edb.Portfolio(
+   portfolio = edb.Collection(
        name="my-portfolio",
        members=[edb.Site(name="Offshore-1", lat=55.0, lon=3.0, members=[t01, t02])],
    )
@@ -207,6 +207,19 @@ expression in Python, then persist it in one call.
 
 Every ``Element`` got its ``id`` (UUID7) at construction; ``register_tree``
 writes those UUIDs straight into the row primary keys in PostgreSQL.
+
+.. note::
+
+   **Containment or association.** ``Collection``, ``Site`` and ``Region``
+   *contain* their members: each member becomes a child, is addressed by path
+   under its parent (``"my-portfolio/Offshore-1/T01"``) and is deleted with
+   it. ``Portfolio``, ``MultiSite``, ``EnergyCommunity`` and
+   ``VirtualPowerPlant`` are *aggregates*: their members are stored on their
+   own and linked by a ``Membership`` edge, so one asset can belong to several
+   portfolios and outlives each of them. A member given inline to an aggregate
+   is created beside it, not under it: its path does not start with the
+   aggregate's name. :meth:`~energydb.NodeScope.add_member` links an existing
+   node and :meth:`~energydb.NodeScope.members` lists what an aggregate holds.
 
 .. note::
 
@@ -260,7 +273,7 @@ binned views (``node_inserts``, ``edge_inserts``).
 
 ``TreeDiff.render()`` renders a tree-shaped textual preview::
 
-   Portfolio 'my-portfolio'
+   Collection 'my-portfolio'
    ├── + Site 'Offshore-1'                         [insert]
    │   ├── + WindTurbine 'T01'                     [insert]
    │   └── + WindTurbine 'T02'                     [insert]
@@ -461,7 +474,7 @@ support endpoint navigation.
    )
 
    # Persist topology in one call — register_tree handles nodes then edges.
-   client.register_tree(edb.Portfolio(name="Grid", members=[bus_a, bus_b, line]))
+   client.register_tree(edb.Collection(name="Grid", members=[bus_a, bus_b, line]))
 
 For standalone edges between nodes that already exist in the database, use
 :meth:`~energydb.AsyncClient.create_edge` directly:
@@ -502,7 +515,7 @@ circuits are ordinary sibling edges that differ only by ``name``:
 
    no2 = edb.grid.JunctionPoint(name="NO2-420")
    no1 = edb.grid.JunctionPoint(name="NO1-420")
-   client.register_tree(edb.Portfolio(name="Grid", members=[no2, no1]))
+   client.register_tree(edb.Collection(name="Grid", members=[no2, no1]))
 
    for i, capacity in enumerate([1200, 1200, 1400, 1400, 900, 900], start=1):
        client.create_edge(
@@ -1547,7 +1560,7 @@ A complete workflow from setup to analysis:
                       data_type=edb.DataType.ACTUAL),
    ])
    site = edb.Site(name="Offshore-1", lat=55.0, lon=3.0, members=[t01, t02])
-   portfolio = edb.Portfolio(name="my-portfolio", members=[site])
+   portfolio = edb.Collection(name="my-portfolio", members=[site])
 
    # 2. Persist structure (create-only — raises if a UUID already exists).
    client.register_tree(portfolio)

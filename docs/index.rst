@@ -11,7 +11,7 @@ What is EnergyDB?
 
 EnergyDB is a database for energy portfolios. It stores three things together in one connected system:
 
-- 🌳 **An asset hierarchy** — your fleet modeled as a tree (Portfolio → Site → WindTurbine, Battery, …) of arbitrary depth.
+- 🌳 **An asset hierarchy** — your fleet modeled as a tree (Collection → Site → WindTurbine, Battery, …) of arbitrary depth.
 - 🔗 **Grid topology** — typed edges (lines, transformers, pipes, interconnections) connecting any two assets, including across portfolios.
 - ⏱️ **3-dimensional time series** — actuals and versioned forecasts attached to any node or edge, queryable as-of any point in time.
 
@@ -59,9 +59,9 @@ Quick Start
        ],
    )
 
-   # 2. Wrap it in a site and a portfolio.
+   # 2. Wrap it in a site, and the site in a collection (which contains its members).
    site = edb.Site(name="Offshore-1", lat=55.0, lon=3.0, members=[t01])
-   portfolio = edb.Portfolio(name="my-portfolio", members=[site])
+   portfolio = edb.Collection(name="my-portfolio", members=[site])
 
    # 3. Persist structure — create-only. Edit existing nodes via scope mutators.
    client.register_tree(portfolio)

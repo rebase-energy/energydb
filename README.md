@@ -77,7 +77,8 @@ with edb.Client() as client:  # reads TIMEDB_PG_DSN / TIMEDB_CH_URL
         timeseries=[edb.TimeSeries(name="power", unit="MW",
                                    data_type=edb.DataType.ACTUAL)],
     )
-    portfolio = edb.Portfolio(
+    # A Collection contains its members: they become its children.
+    portfolio = edb.Collection(
         name="my-portfolio",
         members=[edb.Site(name="Offshore-1", members=[t01])],
     )
