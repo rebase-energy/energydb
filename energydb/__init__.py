@@ -98,6 +98,7 @@ from entitydb import (
     TreeDiff,
     UnchangedScopeError,
     UnknownElementTypeError,
+    UnknownUnitError,
     ValidationError,
     WriteResult,
     find,
@@ -164,6 +165,7 @@ __all__ = [
     "UnknownElementTypeError",
     "ConfigurationError",
     "IncompatibleUnitError",
+    "UnknownUnitError",
     # Membership
     "MEMBERSHIP_EDGE_TYPE",
     "DEFAULT_MEMBERSHIP_NAME",
