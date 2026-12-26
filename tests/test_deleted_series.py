@@ -22,7 +22,7 @@ import psycopg
 import pytest
 from energydatamodel.reference import Reference
 from energydb import Client
-from energydb.models import SQL_SCHEMA_PREFIX as P
+from entitydb.models import SQL_SCHEMA_PREFIX as P
 
 if not (os.environ.get("TIMEDB_PG_DSN") and os.environ.get("TIMEDB_CH_URL")):
     pytest.skip(

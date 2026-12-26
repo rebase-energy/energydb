@@ -1,9 +1,9 @@
-"""Contract tests for the typed exception hierarchy (:mod:`energydb.errors`).
+"""Contract tests for the typed exception hierarchy (:mod:`entitydb.errors`).
 
 Three groups:
 
 * **Hierarchy invariants**: every public error subclasses both
-  :class:`~energydb.errors.EnergyDBError` and :class:`ValueError`, so the
+  :class:`~entitydb.errors.EnergyDBError` and :class:`ValueError`, so the
   pre-taxonomy ``except ValueError`` contract still holds. Pinned as a test
   because it *is* the backwards-compatibility guarantee.
 * **Source scan**: zero ``raise ValueError(`` left in ``energydb/``. The
@@ -23,13 +23,14 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import energydb as edb
+import entitydb
 import polars as pl
 import pytest
 from energydb._edm import _collect_target_state
-from energydb._frames import to_backend
-from energydb._sync import _Portal
-from energydb.client import AsyncClient
-from energydb.errors import (
+from entitydb._frames import to_backend
+from entitydb._sync import _Portal
+from entitydb.client import AsyncClient
+from entitydb.errors import (
     AlreadyExistsError,
     ConfigurationError,
     EdgeNotFoundError,
@@ -42,7 +43,7 @@ from energydb.errors import (
     UnknownElementTypeError,
     ValidationError,
 )
-from energydb.paths import resolve_edge_uuid, resolve_manifest, resolve_node_uuid, resolve_path
+from entitydb.paths import resolve_edge_uuid, resolve_manifest, resolve_node_uuid, resolve_path
 
 needs_db = pytest.mark.skipif(
     not (os.environ.get("TIMEDB_PG_DSN") and os.environ.get("TIMEDB_CH_URL")),
@@ -101,14 +102,15 @@ def test_taxonomy_is_re_exported_from_the_package_root():
 
 
 def test_no_bare_value_error_raises_remain_in_the_package():
-    package_dir = pathlib.Path(edb.__file__).parent
+    package_dirs = [pathlib.Path(module.__file__).parent for module in (edb, entitydb)]
     offenders = [
-        f"{path.relative_to(package_dir)}:{lineno}"
+        f"{path.relative_to(package_dir.parent)}:{lineno}"
+        for package_dir in package_dirs
         for path in sorted(package_dir.rglob("*.py"))
         for lineno, line in enumerate(path.read_text().splitlines(), start=1)
         if re.search(r"\braise ValueError\(", line)
     ]
-    assert offenders == [], "bare ValueError raise sites must use energydb.errors classes: " + ", ".join(offenders)
+    assert offenders == [], "bare ValueError raise sites must use entitydb.errors classes: " + ", ".join(offenders)
 
 
 # ---------------------------------------------------------------------------
@@ -289,7 +291,7 @@ def test_unknown_node_type_raises_validation_error():
 
 
 def test_incompatible_units_raise_incompatible_unit_error():
-    from energydb.units import compute_unit_factor
+    from entitydb.units import compute_unit_factor
 
     with pytest.raises(IncompatibleUnitError):
         compute_unit_factor("MW", "kg")

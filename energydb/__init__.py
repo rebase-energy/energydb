@@ -1,74 +1,110 @@
-"""EnergyDB: Energy database extending TimeDB with hierarchical asset management."""
+"""EnergyDB: entitydb with the Energy Data Model registered.
 
-from typing import TYPE_CHECKING
+The database itself is :mod:`entitydb`: nodes, edges and time series, with no
+idea what a type means. This package adds the energy model on top. Importing
+it registers ``energydatamodel``'s classes as entitydb's object model, so
+``register_tree``, ``get_tree``, ``NodeScope.get`` and the other typed entry
+points speak ``edb.Site``, ``edb.wind.WindTurbine`` and the rest. Everything
+entitydb offers is re-exported here, so ``import energydb as edb`` is all an
+energy application needs.
+"""
 
-from dotenv import load_dotenv
+import sys as _sys
+from typing import cast as _cast
 
-# cwd only, no upward tree-walk. override=False so an already-set env var wins
-# over this dev fallback.
-load_dotenv(".env")
-
-# The Energy Data Model's names are offered here for convenience (``edb.Portfolio``,
-# ``edb.wind.WindTurbine``) and loaded on first use (see ``__getattr__`` below):
-# importing energydb, and working with raw rows, does not import the model.
-if TYPE_CHECKING:
-    from energydatamodel import (
-        Aggregate,
-        # Areas
-        Area,
-        # Semantic bases
-        Asset,
-        BiddingZone,
-        Collection,
-        ControlArea,
-        Country,
-        Edge,
-        # Core hierarchy
-        Element,
-        EnergyCommunity,
-        GridNode,
-        # Quantities
-        Kind,
-        Membership,
-        MultiSite,
-        Node,
-        NodeAsset,
-        Portfolio,
-        Quantity,
-        Reference,
-        Region,
-        Scope,
-        Sensor,
-        # Containers
-        Site,
-        SynchronousArea,
-        VirtualPowerPlant,
-        WeatherCell,
-        # Sub-namespaces
-        battery,
-        build_metric,
-        building,
-        # Vocabulary constructors
-        cross_border_flow,
-        electricity_demand,
-        electricity_demand_area,
-        electricity_supply,
-        electricity_supply_area,
-        gas_demand,
-        gas_supply,
-        grid,
-        grid_frequency,
-        heating_demand,
-        heatpump,
-        hydro,
-        solar,
-        spot_price,
-        temperature,
-        weather,
-        wind,
-    )
-
-from timedatamodel import (  # noqa: E402
+from energydatamodel import (
+    Aggregate,
+    # Areas
+    Area,
+    # Semantic bases
+    Asset,
+    BiddingZone,
+    Collection,
+    ControlArea,
+    Country,
+    Edge,
+    # Core hierarchy
+    Element,
+    EnergyCommunity,
+    GridNode,
+    # Quantities
+    Kind,
+    Membership,
+    MultiSite,
+    Node,
+    NodeAsset,
+    Portfolio,
+    Quantity,
+    Reference,
+    Region,
+    Scope,
+    Sensor,
+    # Containers
+    Site,
+    SynchronousArea,
+    VirtualPowerPlant,
+    WeatherCell,
+    # Sub-namespaces
+    battery,
+    build_metric,
+    building,
+    # Vocabulary constructors
+    cross_border_flow,
+    electricity_demand,
+    electricity_demand_area,
+    electricity_supply,
+    electricity_supply_area,
+    gas_demand,
+    gas_supply,
+    grid,
+    grid_frequency,
+    heating_demand,
+    heatpump,
+    hydro,
+    solar,
+    spot_price,
+    temperature,
+    weather,
+    wind,
+)
+from entitydb import (
+    DEFAULT_MEMBERSHIP_NAME,
+    MEMBERSHIP_EDGE_TYPE,
+    AlreadyExistsError,
+    AmbiguousEdgeError,
+    AsyncClient,
+    Client,
+    ConfigurationError,
+    EdgeChange,
+    EdgeNotFoundError,
+    EdgeScope,
+    EdgeSeriesKey,
+    EdgeSnapshot,
+    EnergyDBError,
+    EntityDBError,
+    IncompatibleUnitError,
+    ManifestError,
+    MembershipCycleError,
+    NodeChange,
+    NodeNotFoundError,
+    NodeScope,
+    NodeSnapshot,
+    NotFoundError,
+    ObjectModel,
+    ReadResult,
+    SeriesKey,
+    SeriesNotFoundError,
+    Transaction,
+    TreeDiff,
+    UnchangedScopeError,
+    UnknownElementTypeError,
+    ValidationError,
+    WriteResult,
+    find,
+    register_object_model,
+    registered_object_model,
+)
+from timedatamodel import (
     DataShape,
     DataType,
     Frequency,
@@ -76,29 +112,22 @@ from timedatamodel import (  # noqa: E402
     TimeSeriesType,
 )
 
-from energydb._io import ReadResult, WriteResult  # noqa: E402
-from energydb._join import EdgeSeriesKey, SeriesKey, find  # noqa: E402
-from energydb._sync import Client  # noqa: E402
-from energydb._transaction import Transaction  # noqa: E402
-from energydb.client import AsyncClient  # noqa: E402
-from energydb.diff import EdgeChange, EdgeSnapshot, NodeChange, NodeSnapshot, TreeDiff  # noqa: E402
-from energydb.errors import (  # noqa: E402
-    AlreadyExistsError,
-    AmbiguousEdgeError,
-    ConfigurationError,
-    EdgeNotFoundError,
-    EnergyDBError,
-    ManifestError,
-    MembershipCycleError,
-    NodeNotFoundError,
-    NotFoundError,
-    SeriesNotFoundError,
-    UnchangedScopeError,
-    UnknownElementTypeError,
-    ValidationError,
-)
-from energydb.scope import EdgeScope, NodeScope  # noqa: E402
-from energydb.units import IncompatibleUnitError  # noqa: E402
+from energydb import _edm
+
+# Register the energy model: the typed entry points of every client in this
+# process now build and read energydatamodel objects.
+register_object_model(_cast("ObjectModel", _edm))  # the module itself is the model
+
+# The modules that moved to entitydb keep their old import paths
+# (``energydb.errors``, ``energydb.units``, ``energydb.models``, ...): each old
+# name is the entitydb module itself, not a copy.
+_this = _sys.modules[__name__]
+for _name, _module in list(_sys.modules.items()):
+    if _name.startswith("entitydb.") and "." not in (_short := _name.removeprefix("entitydb.")):
+        _sys.modules.setdefault("energydb." + _short, _module)
+        if not hasattr(_this, _short):
+            setattr(_this, _short, _module)
+del _this, _name, _module, _short
 
 __all__ = [
     # Client
@@ -120,6 +149,7 @@ __all__ = [
     "NodeSnapshot",
     "EdgeSnapshot",
     # Errors
+    "EntityDBError",
     "EnergyDBError",
     "NotFoundError",
     "MembershipCycleError",
@@ -134,6 +164,13 @@ __all__ = [
     "UnknownElementTypeError",
     "ConfigurationError",
     "IncompatibleUnitError",
+    # Membership
+    "MEMBERSHIP_EDGE_TYPE",
+    "DEFAULT_MEMBERSHIP_NAME",
+    # Object models
+    "ObjectModel",
+    "register_object_model",
+    "registered_object_model",
     # Core hierarchy
     "Element",
     "Node",
@@ -194,65 +231,3 @@ __all__ = [
     "weather",
     "wind",
 ]
-
-_EDM_NAMES = frozenset(
-    {
-        "Aggregate",
-        "Area",
-        "Asset",
-        "battery",
-        "BiddingZone",
-        "build_metric",
-        "building",
-        "Collection",
-        "ControlArea",
-        "Country",
-        "cross_border_flow",
-        "Edge",
-        "electricity_demand",
-        "electricity_demand_area",
-        "electricity_supply",
-        "electricity_supply_area",
-        "Element",
-        "EnergyCommunity",
-        "gas_demand",
-        "gas_supply",
-        "grid",
-        "grid_frequency",
-        "GridNode",
-        "heating_demand",
-        "heatpump",
-        "hydro",
-        "Kind",
-        "Membership",
-        "MultiSite",
-        "Node",
-        "NodeAsset",
-        "Portfolio",
-        "Quantity",
-        "Reference",
-        "Region",
-        "Scope",
-        "Sensor",
-        "Site",
-        "solar",
-        "spot_price",
-        "SynchronousArea",
-        "temperature",
-        "VirtualPowerPlant",
-        "weather",
-        "WeatherCell",
-        "wind",
-    }
-)
-
-
-def __getattr__(name: str):
-    """Load an Energy Data Model name on first use (PEP 562)."""
-    if name in _EDM_NAMES:
-        import energydatamodel
-
-        value = getattr(energydatamodel, name)
-        globals()[name] = value
-        return value
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

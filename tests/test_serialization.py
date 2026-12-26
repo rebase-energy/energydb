@@ -14,7 +14,6 @@ from zoneinfo import ZoneInfo
 import energydatamodel as edm
 import pytest
 from energydatamodel.reference import Reference
-from energydb.errors import UnknownElementTypeError
 from energydb.serialization import (
     _type_registry,
     reconstruct_edge,
@@ -22,6 +21,7 @@ from energydb.serialization import (
     serialize_edge,
     serialize_node,
 )
+from entitydb.errors import UnknownElementTypeError
 from shapely.geometry import Point, Polygon
 
 

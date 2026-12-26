@@ -1,8 +1,9 @@
-"""The Energy Data Model on the core: the one module that imports ``energydatamodel``.
+"""The Energy Data Model as entitydb's object model.
 
-Everything else in the package stores and reads rows whose type is a string
-and whose ``data`` is a JSON object, and never needs to know what the type
-means. This module is where typed objects meet those rows:
+entitydb stores and reads rows whose type is a string and whose ``data`` is a
+JSON object, and never needs to know what a type means. This module is where
+``energydatamodel``'s typed objects meet those rows. It implements
+:class:`entitydb.ObjectModel`, and ``energydb/__init__`` registers it.
 
 * **Rows <-> objects.** Each EDM element maps to a single row: structural
   columns (``uuid``, ``node_type`` / ``edge_type``, ``name``, FK uuids) plus
@@ -15,10 +16,7 @@ means. This module is where typed objects meet those rows:
   computed client-side, so a tree costs a handful of round-trips. Create-only.
   ``create_edge`` upserts one typed edge by its id.
 
-The core reaches this module through function-level imports at the typed
-entry points (``register_tree``, ``get_tree``, ``NodeScope.get`` and the
-like), so ``import energydb`` and every raw-row method work without
-``energydatamodel`` installed. ``tests/test_core_boundary.py`` holds that line.
+It builds on :mod:`entitydb.extension` and nothing private.
 """
 
 from __future__ import annotations
@@ -30,24 +28,29 @@ from uuid import UUID
 import energydatamodel as edm
 from energydatamodel.json_io import get_registry
 from energydatamodel.reference import Reference
-from psycopg.types.json import Jsonb
-from uuid6 import uuid7
-
-from energydb import series as series_mod
-from energydb._persist import (
-    _NS_SQL,
+from entitydb.errors import AlreadyExistsError, NodeNotFoundError, UnknownElementTypeError, ValidationError
+from entitydb.extension import (
     DEFAULT_MEMBERSHIP_NAME,
     MEMBERSHIP_EDGE_TYPE,
-    _existing_uuids,
-    _reject_membership_cycles,
-    _reject_self_loop,
-    _ts_register_args,
+    NAMESPACE_SQL,
+    SERIES_INSERT_COLUMNS,
+    EdgeChange,
+    EdgeSnapshot,
+    NodeChange,
+    NodeSnapshot,
+    TreeDiff,
+    existing_uuids,
     map_edge_conflict,
+    prepare_series_row,
+    register_series,
+    reject_membership_cycles,
+    reject_self_loop,
+    series_declaration_args,
+    validate_name,
 )
-from energydb.diff import EdgeChange, EdgeSnapshot, NodeChange, NodeSnapshot, TreeDiff
-from energydb.errors import AlreadyExistsError, NodeNotFoundError, UnknownElementTypeError, ValidationError
-from energydb.models import SQL_SCHEMA_PREFIX as P
-from energydb.series import SERIES_INSERT_COLUMNS, prepare_series_row, validate_name
+from entitydb.extension import SQL_SCHEMA_PREFIX as P
+from psycopg.types.json import Jsonb
+from uuid6 import uuid7
 
 # The core stores membership edges under its own constant; the EDM class must
 # carry the same name for those rows to reconstruct through the registry.
@@ -55,6 +58,7 @@ assert edm.Membership.__name__ == MEMBERSHIP_EDGE_TYPE
 
 __all__ = [
     "Reference",
+    "reference",
     "create_edge",
     "reconstruct_edge",
     "reconstruct_node",
@@ -62,6 +66,12 @@ __all__ = [
     "serialize_edge",
     "serialize_node",
 ]
+
+
+def reference(uuid: UUID) -> Reference:
+    """A :class:`Reference` to the element with this uuid (entitydb's ``ObjectModel.reference``)."""
+    return Reference(uuid)
+
 
 # id round-trips via the uuid column, not the data JSONB blob, as do all
 # fields stored as their own columns.
@@ -219,7 +229,7 @@ async def create_edge(
     through cleanly). Identity staying UUID-based is
     what keeps this upsert unaffected by the multigraph key: a *new* uuid
     colliding on ``(edge_type, from, to, name)`` raises
-    :class:`~energydb.errors.AlreadyExistsError` asking for a distinct name.
+    :class:`~entitydb.errors.AlreadyExistsError` asking for a distinct name.
     """
     row_data = serialize_edge(edm_obj)
     uuid_val: UUID = row_data["uuid"]
@@ -228,7 +238,7 @@ async def create_edge(
 
     from_uuid = _endpoint_uuid(edm_obj, "from_element", tree_root)
     to_uuid = _endpoint_uuid(edm_obj, "to_element", tree_root)
-    _reject_self_loop(from_uuid, to_uuid)
+    reject_self_loop(from_uuid, to_uuid)
 
     async with map_edge_conflict():
         row = await (
@@ -326,7 +336,7 @@ async def register_tree_under(
     target_nodes, target_edges, node_objs, edge_objs, root_uuid, external_member_uuids = _collect_target_state(
         edm_obj, parent_uuid
     )
-    existing_node_uuids, existing_edge_uuids = await _existing_uuids(
+    existing_node_uuids, existing_edge_uuids = await existing_uuids(
         conn, list(target_nodes.keys()), list(target_edges.keys())
     )
 
@@ -335,7 +345,7 @@ async def register_tree_under(
     if external_member_uuids:
         rows = await (
             await conn.execute(
-                f"SELECT uuid FROM {P}node WHERE uuid = ANY(%s) AND namespace = {_NS_SQL}",
+                f"SELECT uuid FROM {P}node WHERE uuid = ANY(%s) AND namespace = {NAMESPACE_SQL}",
                 (external_member_uuids,),
             )
         ).fetchall()
@@ -436,7 +446,7 @@ def _collect_series_rows(node_objs: dict[UUID, Any], edge_objs: dict[UUID, Any])
 
     Every owner is freshly created by this call, so the only possible
     conflict is a duplicate declaration inside the payload itself. Mirroring
-    :func:`energydb.series.register_series`'s DB-driven contract: identical
+    :func:`entitydb.series.register_series`'s DB-driven contract: identical
     duplicates collapse to one row (the single-row path would have returned
     the existing series_id), duplicates that disagree on the immutable
     fields (canonical_unit, retention) raise.
@@ -445,7 +455,7 @@ def _collect_series_rows(node_objs: dict[UUID, Any], edge_objs: dict[UUID, Any])
     for owner_col, objs in (("node_uuid", node_objs), ("edge_uuid", edge_objs)):
         for uid, obj in objs.items():
             for ts in getattr(obj, "timeseries", None) or []:
-                row = prepare_series_row(owner_col=owner_col, owner_uuid=uid, **_ts_register_args(ts))
+                row = prepare_series_row(owner_col=owner_col, owner_uuid=uid, **series_declaration_args(ts))
                 key = (owner_col, uid, row[_S_DT], row[_S_NAME])
                 prev = rows.get(key)
                 if prev is None:
@@ -547,7 +557,7 @@ def _collect_target_state(
 
     # Membership must stay acyclic. Only payload-internal cycles are possible
     # here: pre-existing DB edges cannot point at nodes that don't exist yet.
-    _reject_membership_cycles(membership_pairs)
+    reject_membership_cycles(membership_pairs)
 
     edge_snaps: dict[UUID, EdgeSnapshot] = {}
     edge_objs: dict[UUID, Any] = {}
@@ -626,4 +636,4 @@ async def _register_descriptors(
 ) -> None:
     """Walk ``edm_obj.timeseries`` and register every entry on this owner."""
     for ts in getattr(edm_obj, "timeseries", None) or []:
-        await series_mod.register_series(conn, owner_col=owner_col, owner_uuid=owner_uuid, **_ts_register_args(ts))
+        await register_series(conn, owner_col=owner_col, owner_uuid=owner_uuid, **series_declaration_args(ts))

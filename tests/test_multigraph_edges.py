@@ -5,7 +5,7 @@
 by name: the shape a real transmission network has and a simple graph cannot
 represent. The interesting half is not the constraint but the *addressing*:
 every triple-addressed path either resolves a unique edge or raises
-:class:`~energydb.errors.AmbiguousEdgeError`; none of them silently picks one.
+:class:`~entitydb.errors.AmbiguousEdgeError`; none of them silently picks one.
 
 Live integration tests: skipped if ``TIMEDB_PG_DSN`` / ``TIMEDB_CH_URL``
 aren't set.
@@ -24,7 +24,7 @@ import psycopg
 import pytest
 from energydatamodel.reference import Reference
 from energydb import Client
-from energydb.errors import AlreadyExistsError, AmbiguousEdgeError, EdgeNotFoundError
+from entitydb.errors import AlreadyExistsError, AmbiguousEdgeError, EdgeNotFoundError
 
 if not (os.environ.get("TIMEDB_PG_DSN") and os.environ.get("TIMEDB_CH_URL")):
     pytest.skip(
@@ -600,8 +600,8 @@ def test_engine_read_of_parallel_circuits_matches_sequential(client, corridor, m
     tests. Strict mode so a broken engine raises instead of silently falling
     back to the sequential path, which would trivially pass.
     """
-    import energydb._io as _io
-    from energydb._ch_meta_engine import CH_ENGINE_TABLE
+    import entitydb._io as _io
+    from entitydb._ch_meta_engine import CH_ENGINE_TABLE
     from polars.testing import assert_frame_equal
 
     _register_and_write(client, name="circuit-1", offset=10.0)
@@ -626,7 +626,7 @@ def test_engine_read_of_parallel_circuits_matches_sequential(client, corridor, m
 
 def test_unprovisioned_engine_table_degrades_to_the_sequential_read(client, corridor):
     """A missing engine table is a configuration state, not a failure."""
-    from energydb._ch_meta_engine import DROP_ENGINE_TABLE
+    from entitydb._ch_meta_engine import DROP_ENGINE_TABLE
 
     _register_and_write(client, name="circuit-1", offset=10.0)
     expected = client.read(_manifest("circuit-1"))
@@ -653,7 +653,7 @@ def test_series_meta_view_exposes_edge_name(client, corridor):
 
 
 def _schema_prefix() -> str:
-    from energydb.models import SQL_SCHEMA_PREFIX
+    from entitydb.models import SQL_SCHEMA_PREFIX
 
     return SQL_SCHEMA_PREFIX
 

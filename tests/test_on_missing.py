@@ -30,9 +30,9 @@ import pandas as pd
 import polars as pl
 import pytest
 from energydb import Client, ReadResult
-from energydb._sync import _wrap
-from energydb.errors import SeriesNotFoundError, ValidationError
-from energydb.paths import resolve_manifest
+from entitydb._sync import _wrap
+from entitydb.errors import SeriesNotFoundError, ValidationError
+from entitydb.paths import resolve_manifest
 
 
 def _mock_conn_with_series(rows: list[tuple]) -> MagicMock:
@@ -450,7 +450,7 @@ def test_skip_is_identical_over_the_engine_and_the_sequential_path(client, monke
     semi-joined against the exact resolve, which is what makes that true; this
     test pins it.
     """
-    import energydb._io as _io
+    import entitydb._io as _io
 
     monkeypatch.setattr(_io, "_ENGINE_STRICT", True)  # an engine failure raises instead of hiding
     manifest = _manifest("P/T1", "P/T2", "P/T3")

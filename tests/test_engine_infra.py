@@ -22,7 +22,7 @@ import energydb as edb
 import polars as pl
 import pytest
 from energydb import Client
-from energydb._ch_meta_engine import (
+from entitydb._ch_meta_engine import (
     CH_ENGINE_TABLE,
     _engine_table_name,
     engine_pg_host,
@@ -30,9 +30,9 @@ from energydb._ch_meta_engine import (
     inlines_pg_password,
     series_meta_view_ddl,
 )
-from energydb._io import _is_unknown_table, engine_meta_for_manifest, execute_read
-from energydb.client import AsyncClient
-from energydb.errors import ConfigurationError
+from entitydb._io import _is_unknown_table, engine_meta_for_manifest, execute_read
+from entitydb.client import AsyncClient
+from entitydb.errors import ConfigurationError
 
 DSN = "postgresql://app_user:s3cret@db.example.com:6543/proddb"
 
@@ -340,10 +340,10 @@ def test_provisioning_skips_for_socket_dsn(monkeypatch, caplog):
     monkeypatch.delenv("ENERGYDB_CH_PG_HOST", raising=False)
     client = _bare_client(_SOCKET_DSN)
 
-    with caplog.at_level(logging.INFO, logger="energydb.client"):
+    with caplog.at_level(logging.INFO, logger="entitydb.client"):
         client._provision_engine_table_blocking()
 
-    records = [r for r in caplog.records if r.name == "energydb.client"]
+    records = [r for r in caplog.records if r.name == "entitydb.client"]
     assert len(records) == 1
     assert records[0].levelno == logging.INFO
     assert "TCP host" in records[0].getMessage()
@@ -372,10 +372,10 @@ def test_ch_pg_host_override_lets_provisioning_proceed_for_socket_dsn(monkeypatc
     monkeypatch.setenv("ENERGYDB_CH_PG_HOST", "postgres:5432")
     client = _bare_client(_SOCKET_DSN)
 
-    with caplog.at_level(logging.INFO, logger="energydb.client"), pytest.raises(AttributeError):
+    with caplog.at_level(logging.INFO, logger="entitydb.client"), pytest.raises(AttributeError):
         client._provision_engine_table_blocking(strict=True)
 
-    records = [r for r in caplog.records if r.name == "energydb.client"]
+    records = [r for r in caplog.records if r.name == "entitydb.client"]
     assert not records  # did not take the no-TCP-host skip path
 
 
@@ -446,7 +446,7 @@ def test_engine_failure_degrades_once_per_session(client, monkeypatch):
     """The first engine-read failure flips the session flag: the read still returns the
     correct (sequential) result, and later reads skip the engine entirely.
     setup_ch_meta_engine() re-enables."""
-    import energydb._io as _io
+    import entitydb._io as _io
 
     calls = {"n": 0}
     orig = _io._td_call
@@ -499,7 +499,7 @@ def test_uuid_object_routed_read_takes_the_engine_path(client, monkeypatch):
     """End-to-end: a manifest holding a ``uuid.UUID`` reads correctly *and* over the
     engine. ``get_raw()["uuid"]`` returns a UUID object, so feeding energydb's own
     output straight back in is the natural thing to do."""
-    import energydb._io as _io
+    import entitydb._io as _io
 
     node_uuid = client.get_node("P", "T1").get_raw()["uuid"]
     assert isinstance(node_uuid, uuid.UUID)
@@ -540,7 +540,7 @@ def test_uuid_object_routed_read_works_with_the_engine_disabled(client, monkeypa
     """Regression for the eager evaluation: with ``ENERGYDB_DISABLE_ENGINE=1`` the
     predicate must never be constructed, so even a predicate that raises cannot
     break the read. This is the exact configuration that broke psd."""
-    import energydb.client as _client_mod
+    import entitydb.client as _client_mod
 
     node_uuid = client.get_node("P", "T1").get_raw()["uuid"]
     expected = client.read(_uuid_manifest(node_uuid, stringify=True))
@@ -657,7 +657,7 @@ def _fail_engine_with(monkeypatch, exc: BaseException):
     correct result, which is what lets these tests assert the log *and* the
     fallback in one go.
     """
-    import energydb._io as _io
+    import entitydb._io as _io
 
     orig = _io._td_call
 
@@ -684,10 +684,10 @@ def test_not_provisioned_logs_one_info_line_without_a_traceback(client, monkeypa
     expected = client.get_node("P").read(data_type="actual", name="power")
     client._async._engine_unavailable = False
 
-    with caplog.at_level(logging.INFO, logger="energydb._io"):
+    with caplog.at_level(logging.INFO, logger="entitydb._io"):
         out = client.get_node("P").read(data_type="actual", name="power")
 
-    records = [r for r in caplog.records if r.name == "energydb._io"]
+    records = [r for r in caplog.records if r.name == "entitydb._io"]
     assert len(records) == 1
     assert records[0].levelno == logging.INFO
     assert records[0].exc_info is None  # no traceback
@@ -708,10 +708,10 @@ def test_a_real_failure_still_warns_with_the_cause_inline(client, monkeypatch, c
     _fail_engine_with(monkeypatch, _FakeDatabaseError("Code: 1002. Connection refused", code=1002))
     client._async._engine_unavailable = False
 
-    with caplog.at_level(logging.DEBUG, logger="energydb._io"):
+    with caplog.at_level(logging.DEBUG, logger="entitydb._io"):
         client.get_node("P").read(data_type="actual", name="power")
 
-    records = [r for r in caplog.records if r.name == "energydb._io"]
+    records = [r for r in caplog.records if r.name == "entitydb._io"]
     warnings = [r for r in records if r.levelno == logging.WARNING]
     debugs = [r for r in records if r.levelno == logging.DEBUG]
     assert len(warnings) == 1
@@ -729,12 +729,12 @@ def test_the_info_line_fires_once_per_session(client, monkeypatch, caplog):
     _fail_engine_with(monkeypatch, _FakeDatabaseError(_UNKNOWN_TABLE_TEXT, code=60))
     client._async._engine_unavailable = False
 
-    with caplog.at_level(logging.INFO, logger="energydb._io"):
+    with caplog.at_level(logging.INFO, logger="entitydb._io"):
         client.get_node("P").read(data_type="actual", name="power")
         client.get_node("P").read(data_type="actual", name="power")
         client.get_node("P").read(data_type="actual", name="power")
 
-    assert len([r for r in caplog.records if r.name == "energydb._io"]) == 1
+    assert len([r for r in caplog.records if r.name == "entitydb._io"]) == 1
 
 
 @pytestmark_live
@@ -742,7 +742,7 @@ def test_strict_mode_still_raises_for_the_not_provisioned_case(client, monkeypat
     """The classifier must not soften strict mode: ENERGYDB_ENGINE_STRICT=1 exists
     so a broken engine is loud, and "not provisioned" is still broken to someone
     who explicitly asked for the engine."""
-    import energydb._io as _io
+    import entitydb._io as _io
 
     _fail_engine_with(monkeypatch, _FakeDatabaseError(_UNKNOWN_TABLE_TEXT, code=60))
     monkeypatch.setattr(_io, "_ENGINE_STRICT", True)
@@ -760,10 +760,10 @@ def test_a_genuinely_unprovisioned_table_takes_the_info_path(client, caplog):
     client.td._ch.command(f"DROP TABLE IF EXISTS {CH_ENGINE_TABLE}")
     client._async._engine_unavailable = False
 
-    with caplog.at_level(logging.INFO, logger="energydb._io"):
+    with caplog.at_level(logging.INFO, logger="entitydb._io"):
         out = client.get_node("P").read(data_type="actual", name="power")
 
-    records = [r for r in caplog.records if r.name == "energydb._io"]
+    records = [r for r in caplog.records if r.name == "entitydb._io"]
     assert len(records) == 1
     assert records[0].levelno == logging.INFO
     assert records[0].exc_info is None
@@ -807,10 +807,10 @@ def test_a_percent_encoded_password_still_counts():
 @pytestmark_live
 def test_provisioning_warns_that_the_password_lands_in_the_ddl(client, caplog):
     """The residual ask behind #100: the insecure default was silent."""
-    with caplog.at_level(logging.WARNING, logger="energydb.client"):
+    with caplog.at_level(logging.WARNING, logger="entitydb.client"):
         client.setup_ch_meta_engine()
 
-    records = [r for r in caplog.records if r.name == "energydb.client"]
+    records = [r for r in caplog.records if r.name == "entitydb.client"]
     assert len(records) == 1
     message = records[0].getMessage()
     assert "SHOW CREATE TABLE" in message  # names the exposure
@@ -824,10 +824,10 @@ def test_provisioning_warns_that_the_password_lands_in_the_ddl(client, caplog):
 def test_create_emits_it_too(client, caplog):
     """One funnel serves both entry points, but assert both: create() is the one
     every deployment runs, and its provisioning is best-effort/exception-swallowing."""
-    with caplog.at_level(logging.WARNING, logger="energydb.client"):
+    with caplog.at_level(logging.WARNING, logger="entitydb.client"):
         client.create()
 
-    warnings = [r for r in caplog.records if r.name == "energydb.client" and "SHOW CREATE TABLE" in r.getMessage()]
+    warnings = [r for r in caplog.records if r.name == "entitydb.client" and "SHOW CREATE TABLE" in r.getMessage()]
     assert len(warnings) == 1
 
 
@@ -837,7 +837,7 @@ def test_no_warning_when_a_named_collection_is_configured(client, monkeypatch, c
     monkeypatch.setenv("ENERGYDB_CH_PG_COLLECTION", "pg_energydb_absent")
     # The collection does not exist on this server, so the DDL fails, but the
     # warning decision happens first, which is exactly what is under test.
-    with caplog.at_level(logging.WARNING, logger="energydb.client"), contextlib.suppress(Exception):
+    with caplog.at_level(logging.WARNING, logger="entitydb.client"), contextlib.suppress(Exception):
         client.setup_ch_meta_engine()
 
     assert not [r for r in caplog.records if "SHOW CREATE TABLE" in r.getMessage()]

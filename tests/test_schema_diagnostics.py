@@ -18,11 +18,12 @@ from __future__ import annotations
 import os
 
 import energydb as edb
+import entitydb.client
 import polars as pl
 import psycopg
 import pytest
 from energydb import Client
-from energydb._io import _ENERGYDB_RELATIONS, _relation_name
+from entitydb._io import _ENERGYDB_RELATIONS, _relation_name
 
 
 class _Diag:
@@ -90,7 +91,7 @@ def unprovisioned():
     you in."""
     c = Client()
     c.delete()  # drops the schema (named) or energydb's own tables (public)
-    if edb.client.SCHEMA is not None:
+    if entitydb.client.SCHEMA is not None:
         # delete() dropped the whole schema; recreate it empty so the failure
         # is "no tables here", not "no schema here".
         c._portal.run(_create_empty_schema(c))
@@ -100,7 +101,7 @@ def unprovisioned():
 
 async def _create_empty_schema(c: Client) -> None:
     async with c._async._pool.connection() as conn:
-        await conn.execute(f"CREATE SCHEMA IF NOT EXISTS {edb.client.SCHEMA}")
+        await conn.execute(f"CREATE SCHEMA IF NOT EXISTS {entitydb.client.SCHEMA}")
         await conn.commit()
 
 
@@ -108,7 +109,7 @@ def _assert_actionable(excinfo) -> None:
     notes = getattr(excinfo.value, "__notes__", [])
     assert len(notes) == 1, f"expected exactly one note, got {notes!r}"
     note = notes[0]
-    assert repr(edb.client.SCHEMA or "public") in note  # which schema was searched
+    assert repr(entitydb.client.SCHEMA or "public") in note  # which schema was searched
     assert "ENERGYDB_SCHEMA" in note  # the knob that controls it
     assert "client.create()" in note  # the fix
 

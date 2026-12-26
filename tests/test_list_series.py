@@ -19,7 +19,7 @@ import energydb as edb
 import pytest
 from energydatamodel import Reference
 from energydb import Client
-from energydb.errors import ValidationError
+from entitydb.errors import ValidationError
 
 if not (os.environ.get("TIMEDB_PG_DSN") and os.environ.get("TIMEDB_CH_URL")):
     pytest.skip("TIMEDB_PG_DSN / TIMEDB_CH_URL not set", allow_module_level=True)

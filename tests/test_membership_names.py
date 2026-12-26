@@ -16,8 +16,8 @@ import os
 import energydb as edb
 import pytest
 from energydb import Client
-from energydb._persist import DEFAULT_MEMBERSHIP_NAME
-from energydb.errors import AlreadyExistsError, EdgeNotFoundError, MembershipCycleError
+from entitydb._persist import DEFAULT_MEMBERSHIP_NAME
+from entitydb.errors import AlreadyExistsError, EdgeNotFoundError, MembershipCycleError
 
 if not (os.environ.get("TIMEDB_PG_DSN") and os.environ.get("TIMEDB_CH_URL")):
     pytest.skip(

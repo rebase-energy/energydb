@@ -403,8 +403,8 @@ def test_engine_read_matches_sequential(client, monkeypatch):
     e.g. local docker without ENERGYDB_CH_PG_HOST=postgres:5432). Runs in strict mode so
     a broken engine path raises instead of silently falling back (which would trivially pass).
     """
-    import energydb._io as _io
-    from energydb._ch_meta_engine import CH_ENGINE_TABLE
+    import entitydb._io as _io
+    from entitydb._ch_meta_engine import CH_ENGINE_TABLE
     from polars.testing import assert_frame_equal
 
     try:

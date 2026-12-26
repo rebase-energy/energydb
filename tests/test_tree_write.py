@@ -17,8 +17,8 @@ import polars as pl
 import pytest
 from energydatamodel.reference import Reference
 from energydb import Client
-from energydb.client import AsyncClient
-from energydb.models import SQL_SCHEMA_PREFIX as P
+from entitydb.client import AsyncClient
+from entitydb.models import SQL_SCHEMA_PREFIX as P
 
 # ---------------------------------------------------------------------------
 # Unit tests: mocked pool / td
@@ -120,7 +120,7 @@ class TestRegisterSeriesShapeDefault:
     def test_flat_defaults_to_forever(self):
         from uuid import uuid4
 
-        from energydb import series as series_mod
+        from entitydb import series as series_mod
 
         conn = self._mock_conn()
         asyncio.run(
@@ -141,7 +141,7 @@ class TestRegisterSeriesShapeDefault:
     def test_overlapping_defaults_to_medium(self):
         from uuid import uuid4
 
-        from energydb import series as series_mod
+        from entitydb import series as series_mod
 
         conn = self._mock_conn()
         asyncio.run(
@@ -161,7 +161,7 @@ class TestRegisterSeriesShapeDefault:
     def test_explicit_retention_wins_over_default(self):
         from uuid import uuid4
 
-        from energydb import series as series_mod
+        from entitydb import series as series_mod
 
         conn = self._mock_conn()
         asyncio.run(

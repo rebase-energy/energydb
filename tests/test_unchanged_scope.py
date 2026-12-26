@@ -20,10 +20,10 @@ import energydb as edb
 import polars as pl
 import pytest
 from energydb import Client
-from energydb._io import _check_unchanged_scope
-from energydb.errors import UnchangedScopeError, ValidationError
-from energydb.models import SQL_SCHEMA_PREFIX as P
-from energydb.paths import ResolveSummary
+from entitydb._io import _check_unchanged_scope
+from entitydb.errors import UnchangedScopeError, ValidationError
+from entitydb.models import SQL_SCHEMA_PREFIX as P
+from entitydb.paths import ResolveSummary
 
 # missing is the on_missing="skip" report; irrelevant to scope selection, so
 # these summaries carry the empty frame a fully-resolved manifest produces.

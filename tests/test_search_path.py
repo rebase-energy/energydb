@@ -31,8 +31,8 @@ from pathlib import Path
 import energydb
 import pytest
 from energydb import Client
-from energydb._io import _ENERGYDB_RELATIONS
-from energydb.models import SCHEMA
+from entitydb._io import _ENERGYDB_RELATIONS
+from entitydb.models import SCHEMA
 
 # ---------------------------------------------------------------------------
 # Static guard: no unqualified relation reference anywhere in the package
@@ -175,7 +175,7 @@ def hostile_search_path(monkeypatch):
     per-connection ``SET`` fine; the point is not that the setting is exotic but
     that energydb is indifferent to it.
     """
-    import energydb.client as client_mod
+    import entitydb.client as client_mod
 
     base_pool_cls = client_mod.AsyncConnectionPool
 

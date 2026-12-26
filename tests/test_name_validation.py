@@ -20,7 +20,7 @@ import psycopg
 import pytest
 from energydatamodel.reference import Reference
 from energydb import Client
-from energydb.series import validate_name
+from entitydb.series import validate_name
 
 if not (os.environ.get("TIMEDB_PG_DSN") and os.environ.get("TIMEDB_CH_URL")):
     pytest.skip(
